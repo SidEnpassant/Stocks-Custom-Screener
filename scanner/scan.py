@@ -366,6 +366,18 @@ def write_results(result: ScanResult) -> tuple[Path, Path]:
     for column in ("flags", "reject_reasons"):
         frame[column] = frame[column].apply(lambda v: list(v) if isinstance(v, list) else [])
     frame.to_parquet(out, index=False)
+
+    # latest.json must describe the NEWEST scanned date, not whichever was written last:
+    # re-scanning an old date would otherwise make the dashboard header report stale
+    # data and the catch-up think it had fallen behind.
     latest = RESULTS / "latest.json"
+    if latest.exists():
+        try:
+            current = json.loads(latest.read_text(encoding="utf-8")).get("data_date")
+            if current and date.fromisoformat(current) > result.date:
+                log.info("kept latest.json at %s; %s is older", current, result.date)
+                return out, latest
+        except (ValueError, json.JSONDecodeError) as e:
+            log.warning("latest.json unreadable (%s); rewriting it", e)
     latest.write_text(json.dumps(result.summary(), indent=1), encoding="utf-8")
     return out, latest
