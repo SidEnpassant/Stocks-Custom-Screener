@@ -110,7 +110,28 @@ Confirmed from the owner's TradingView screenshots and messages.
 | Candle 1 | 345.40 | 350.20 | 344.00 | 349.45 | 337.09 | 327.12 | 317.22 |
 | Candle 2 | 382.00 | 405.65 | 381.75 | 402.50 | 382.63 | 371.77 | 361.09 |
 
-All three Supertrends were green on both candles. A separate screenshot showed a candle O 347.60 H 348.95 L 340.00 C 344.50 with the same Supertrend values as Candle 1 (it is likely the next candle, but ST values in the status line may belong to the cursor bar). Treat these as provisional golden values until the dates are confirmed. Find the dates by matching OHLC in the stored history (phase 2 task).
+All three Supertrends were green on both candles.
+
+**✅ Dates found in phase 2 by matching OHLC against the backfilled history:**
+
+| Candle | Date | Note |
+|---|---|---|
+| Candle 1 | **2026-11-03** | OHLC matches the bhavcopy exactly |
+| Candle 2 | **2026-12-09** | open and high match exactly; the file says L 381.50 C 402.35, so the screenshot was taken from a live chart before the close settled |
+| Third screenshot (O 347.60 H 348.95 L 340.00 C 344.50) | **2026-11-04** | the next session, and the Supertrend lines genuinely did not move, so the status line was not showing the cursor bar's values |
+
+Engine agreement with these values (`tests/test_golden_tradingview.py`, run off
+`tests/fixtures/eternal_ohlc.csv` so it needs no `data/`):
+
+| Candle | ST(10,1) | ST(11,2) | ST(12,3) |
+|---|---|---|---|
+| 2026-11-03 | 0.0002% | 0.0007% | 0.0032% |
+| 2026-12-09, bhavcopy OHLC | 0.0334% | 0.0331% | 0.0354% |
+| 2026-12-09, owner's own OHLC fed back | **0.0007%** | **0.0005%** | **0.0008%** |
+
+The last row is the important one: feeding back the owner's live low and close collapses
+the residual, which shows the remaining 0.03% is data vintage, not a formula difference.
+Colour matched exactly (all three green) on every candle.
 
 ---
 
@@ -972,8 +993,8 @@ Section 14 (signal study: successes per 100 per setup) and section 15 (trading s
 **VERIFY before relying on (phase 1–2):**
 1. ✅ **DONE 2026-12-09** — every URL and column in 6.1. SME series **are** in the UDiFF bhavcopy; codes are `SM`, `ST` and `SZ`. Evidence in `docs/SOURCES.md`, samples in `tests/fixtures/`.
 2. ✅ **DONE 2026-12-09** — corporate actions, ASM, GSM, price band and holiday endpoints all reachable. GSM needed a URL the spec did not have (`/api/reportGSM`); there is no CSV version of either surveillance list.
-3. ⬜ TradingView cloud `plot_offset` (25 vs 26) against the owner's chart — phase 2, needs the owner.
-4. ⬜ TradingView Supertrend direction and ATR seeding (golden tests) — phase 2.
+3. ⬜ TradingView cloud `plot_offset` (25 vs 26) against the owner's chart — **ready for the owner.** `docs/phase2_sample_indicators.csv` prints the cloud top and bottom under BOTH offsets for 20 stocks on 3 dates each; the two differ on 44% of those rows, so one comparison settles it. Set `[ichimoku] plot_offset` to whichever column matches and nothing else changes.
+4. ✅ **DONE in phase 2** — TradingView Supertrend direction and ATR seeding. The golden candles agree to 0.0002-0.0032% on settled data (see section 2), and `tests/test_indicators.py` replays the current-band rule over all 869 ETERNAL bars x 3 lines. The two rules diverge on exactly one bar, 2024-06-04 on the fast line, where v1 would have flipped a day late.
 5. ⬜ Whether SME stocks are all trade-to-trade — **not answerable from any NSE file checked in phase 1.** `sec_list` gives SME securities a price band but says nothing about T2T. Needs an NSE circular or the owner's broker. Until then `t2t` for SME is an assumption, flagged as such.
 6. ⬜ TradingView symbol format for SME stocks (chart link) — not an NSE source.
 7. ⬜ Current Indian transaction charges (15.3) — not an NSE source, phase 3.
@@ -992,7 +1013,7 @@ Section 14 (signal study: successes per 100 per setup) and section 15 (trading s
 
 ## 20. Open questions (defaults are used until the owner answers)
 
-1. **Dates of the ETERNAL golden candles** (section 2). Default: find them by matching OHLC in phase 2.
+1. ~~**Dates of the ETERNAL golden candles** (section 2).~~ **✅ ANSWERED in phase 2:** candle 1 is 2026-11-03, candle 2 is 2026-12-09 (screenshot taken live, before the close settled), and the third screenshot is 2026-11-04. See section 2.
 2. **Exit rule:** does the owner exit only on a close below the slow Supertrend, or also at a profit target? Default: slow Supertrend only; `take_profit_pct` available but off.
 3. **Capital and position size** for the simulation. Default ₹1,00,000, 10 equal slots.
 4. **Success definition:** +10% before a close below the slow Supertrend within 20 days. Default as stated; +5% and +15% also reported.
