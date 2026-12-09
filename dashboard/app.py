@@ -35,8 +35,9 @@ with left:
         "- **Today** - every match, with filters and a CSV download.\n"
         "- **Stock** - one stock's chart, state and history.\n"
         "- **Penny and SME** - the same table, pre-filtered, with lot sizes.\n"
-        "- **History** - how past matches actually turned out. This is the forward "
-        "test, and it is the only number here that is not a backtest.\n"
+        "- **History** - how past matches actually turned out, measured through the "
+        "live scan path. Dates scanned on the evening they happened are a real "
+        "forward test; the ones loaded retrospectively at setup are not.\n"
         "- **Backtest** - the signal study and the parameter sweep.\n"
         "- **Simulation** - the same signals with real money and real costs."
     )

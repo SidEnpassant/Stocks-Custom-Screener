@@ -229,8 +229,11 @@ def filters(results: pd.DataFrame, *, key: str) -> pd.DataFrame:
         min_score = st.slider("Minimum score", 0, 100, 0, key=f"{key}_score")
         min_checks = st.slider("Minimum checks passed", 0, 6, 0, key=f"{key}_checks")
         min_streak = st.number_input("Minimum streak", 1, 100, 1, key=f"{key}_streak")
-        price = st.slider("Price range (Rs)", 0, 5000, (0, 5000), step=10,
-                          key=f"{key}_price")
+        # the top of the range comes from the data, not a round number: a fixed cap
+        # would silently hide every stock above it from a page that says "every match"
+        ceiling = int(shown["close"].max() or 0) + 1
+        price = st.slider("Price range (Rs)", 0, ceiling, (0, ceiling),
+                          step=max(1, ceiling // 500), key=f"{key}_price")
         boards = sorted(shown["board"].dropna().unique())
         chosen_boards = st.multiselect("Board", boards, default=boards,
                                        key=f"{key}_boards")
