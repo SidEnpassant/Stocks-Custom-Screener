@@ -117,7 +117,7 @@ All three Supertrends were green on both candles. A separate screenshot showed a
 ## 3. Tech stack and environment
 
 - **OS:** Windows 10/11 laptop. All paths via `pathlib`. No bash-only scripts; provide `.bat` or PowerShell wrappers where needed.
-- **Python:** 3.12, in a project virtual environment (`python -m venv .venv`).
+- **Python:** 3.12 was planned; the laptop has **3.14.7** and every dependency installed cleanly on it, so that is what `.venv` uses. ⚠️ pip resolved **pandas 3.1.2** (pandas 3.x, not 2.x) and numpy 2.5.5 — newer than the floors below. Code must suit pandas 3 semantics (copy-on-write is the default; no `.append`, no silent dtype upcasting).
 - **Dependencies** (`requirements.txt`, nothing else without a reason in the commit message):
   ```
   pandas>=2.2
@@ -245,7 +245,9 @@ fail_threshold = 3            # failing this many of 6 → H (warning)
 
 [universe]
 main_series = ["EQ", "BE", "BZ"]
-sme_series = ["SM", "ST"]     # VERIFY series codes for SME in the bhavcopy
+sme_series = ["SM", "ST", "SZ"]   # VERIFIED 2026-12-09 in the bhavcopy: SM 391, ST 80, SZ 1
+exclude_isin_prefix = "INF"       # funds/ETFs (6.6 step 2)
+udiff_first_date = 2024-01-01     # earlier dates use the legacy bhavcopy
 include_sme = true
 min_candles = 120             # fewer → "too new"
 no_trade_days_exclude = 5     # no trades in last N sessions → excluded
@@ -302,26 +304,51 @@ max_retries = 4
 
 ### 6.1 Sources (all free, all NSE)
 
-| Purpose | Source (VERIFY exact URL and columns in phase 1, task 1) | Notes |
+**VERIFIED 2026-12-09.** Every URL, column list and series code below was fetched live and
+inspected; `docs/SOURCES.md` records the evidence (status, byte counts, full column lists,
+gotchas) and `tests/fixtures/` holds one sample of each. Do not change this table without
+re-verifying against the live source.
+
+| Purpose | Verified source | Notes |
 |---|---|---|
-| Daily candles, every security | **UDiFF CM bhavcopy**, expected `https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_YYYYMMDD_F_0000.csv.zip` | Format NSE moved to in July 2024. Expected columns include `TradDt, ISIN, TckrSymb, SctySrs, OpnPric, HghPric, LwPric, ClsPric, PrvsClsgPric, TtlTradgVol, TtlTrfVal, TtlNbOfTxsExctd, NewBrdLotQty`. Check that SME series appear here; if not, find the SME bhavcopy. |
-| Older daily candles (before UDiFF) | Legacy `sec_bhavdata_full_DDMMYYYY.csv` or `cmDDMONYYYYbhav.csv.zip` | Only needed if the backfill reaches before July 2024. Write a parser per format, normalise to the same schema. |
-| Delivery % (optional, useful for penny/operator flags) | `sec_bhavdata_full_DDMMYYYY.csv` (`DELIV_PER`) | Optional column; missing → NaN. |
-| Main-board equity list | `https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv` (v1 used `archives.nseindia.com/...`) | Symbol, name, series, ISIN, face value, market lot. |
-| SME equity list | `https://nsearchives.nseindia.com/emerge/corporates/content/SME_EQUITY_L.csv` | Symbol, series, ISIN, **market lot** (SME lot size). |
-| Symbol changes | `https://nsearchives.nseindia.com/content/equities/symbolchange.csv` | Old symbol → new symbol → date. ISIN is the primary key anyway. |
-| Corporate actions (splits, bonus, rights) | NSE corporate actions JSON API (`/api/corporates-corporateActions?index=equities&from_date=DD-MM-YYYY&to_date=DD-MM-YYYY`), needs cookie warm-up | Used to **confirm** factors derived from `PrvsClsgPric` (6.5). |
-| Price bands (2%/5%/10%/20%) | Security-wise price band file, expected `sec_list_DDMMYYYY.csv` | For circuit flags. |
-| ASM / GSM lists | NSE surveillance pages / their JSON endpoints | Stage per symbol. If unavailable on a day, flag "surveillance: unknown", never "not in ASM". |
-| Trading holidays | NSE holiday master JSON (`/api/holiday-master?type=trading`) | Cache yearly. |
-| Index data for "market tailwind" | NSE index close file (`ind_close_all_DDMMYYYY.csv`) | Nifty 50 + sectoral indices OHLC. Needed for score factor and backtest market split. |
+| Daily candles, every security | **UDiFF CM bhavcopy** `https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_{YYYYMMDD}_F_0000.csv.zip` | ✅ Zip with one member of the same stem. 34 columns; all of `TradDt, ISIN, TckrSymb, SctySrs, OpnPric, HghPric, LwPric, ClsPric, PrvsClsgPric, TtlTradgVol, TtlTrfVal, TtlNbOfTxsExctd, NewBrdLotQty` present. `TtlTrfVal` is in **rupees**. `TradDt` is ISO. SME series **are** in this file, so no separate SME bhavcopy is needed. **Available 2024-01-01 onward** (every 2023 date tested returns 404). ⚠️ Reserved columns are `Rsvd1..Rsvd4` in 2026 but `Rsvd01..Rsvd04` plus a trailing blank header in 2024 — **select columns by name, never by position, and never assert the column count.** |
+| Older daily candles (before 2024-01-01) | Legacy `https://nsearchives.nseindia.com/content/historical/EQUITIES/{YYYY}/{MON}/cm{DDMONYYYY}bhav.csv.zip` (`MON`, `DDMONYYYY` uppercase) | ✅ Needed for the Jun–Dec 2023 stretch of the backfill. Columns `SYMBOL, SERIES, OPEN, HIGH, LOW, CLOSE, LAST, PREVCLOSE, TOTTRDQTY, TOTTRDVAL, TIMESTAMP, TOTALTRADES, ISIN` + trailing blank header. Has ISIN; has **no** lot size and no delivery. `TIMESTAMP` is `DD-MON-YYYY`. Discontinued during 2024 (404 by 2024-07-08), overlapping UDiFF in Jan 2024 — so the downloader **tries UDiFF first and falls back on 404**, with no hard-coded changeover date. |
+| Delivery % (optional, useful for penny/operator flags) | `https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_{DDMMYYYY}.csv` (`DELIV_PER`) | ✅ Spans the whole backfill (verified 2023-06-15 and 2026-12-09). ⚠️ **Every header except `SYMBOL` has a leading space, and values are space-padded** — strip both first. ⚠️ **No `ISIN` column**: join to the bhavcopy on `SYMBOL` + `SERIES` within the same date. ⚠️ `TURNOVER_LACS` is in **₹ lakh**, not rupees. `DELIV_QTY`/`DELIV_PER` are the literal `-` on trade-to-trade rows → NaN. `DATE1` is `DD-Mon-YYYY`. |
+| Main-board equity list | `https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv` | ✅ 2,644 rows. Columns `SYMBOL, NAME OF COMPANY, SERIES, DATE OF LISTING, PAID UP VALUE, MARKET LOT, ISIN NUMBER, FACE VALUE` (leading spaces on all but `SYMBOL`). `MARKET LOT` is 1 on every row. `DATE OF LISTING` is `DD-MON-YYYY`. Use for **name, listing date and face value only**, not as a universe gate (6.6). |
+| SME equity list | `https://nsearchives.nseindia.com/emerge/corporates/content/SME_EQUITY_L.csv` | ⚠️ Columns `SYMBOL, NAME_OF_COMPANY, SERIES, DATE_OF_LISTING, PAID_UP_VALUE, ISIN_NUMBER, FACE_VALUE` + trailing blank header — **underscored names, no leading spaces, and NO market-lot column.** SME lot size comes from the bhavcopy's `NewBrdLotQty` instead. `DATE_OF_LISTING` is `DD-Mon-YY` (**two-digit year**); parse it separately from `EQUITY_L.csv`. |
+| Symbol changes | `https://nsearchives.nseindia.com/content/equities/symbolchange.csv` | ✅ Columns `NAME OF THE COMPANY, OLD SYMBOL, NEW SYMBOL, EFFECTIVE DATE` (`DD-MON-YYYY`). Includes non-equity renames (bonds), so filter against the universe. ISIN is the primary key anyway. |
+| Corporate actions (splits, bonus, rights) | `https://www.nseindia.com/api/corporates-corporateActions?index=equities&from_date=DD-MM-YYYY&to_date=DD-MM-YYYY`, needs cookie warm-up | ✅ JSON array. Fields `bcEndDate, bcStartDate, caBroadcastDate, comp, exDate, faceVal, ind, isin, ndEndDate, ndStartDate, recDate, series, subject, symbol`; absent dates are the string `-`. ⚠️ **No structured action type or ratio** — the kind and ratio exist only in free-text `subject`. Used only to **confirm** factors derived from `PrvsClsgPric` (6.5): match on `isin` + `exDate` ±3 trading days plus a keyword test on `subject`. Never compute a factor from `subject`. |
+| Price bands | `https://nsearchives.nseindia.com/content/equities/sec_list_{DDMMYYYY}.csv` | ✅ Columns `Symbol, Series, Security Name, Band, Remarks` (clean headers). ⚠️ `Band` values are `2`, `5`, `10`, `20` **and `No Band`**, which is the majority value for large liquid stocks. `Remarks` is `-` when empty. |
+| ASM list | `https://www.nseindia.com/api/reportASM` | ✅ `{"longterm": {"data": [...]}, "shortterm": {"data": [...]}}`. Fields `asmSurvIndicator` (e.g. `Stage I`), `asmTime`, `companyName`, `isin`, `series` (**often null**), `survCode`, `survDesc`, `symbol`, `srno`. Key on `isin`. |
+| GSM list | `https://www.nseindia.com/api/reportGSM` | ✅ JSON array. Fields `companyName, gsmStage, gsmTime, isin, survCode, survDesc, symbol, srno`. ⚠️ `gsmStage` is a **Roman numeral** (`LXII`); store the raw string. There is **no CSV version** — `/api/report-gsm`, `/api/gsm`, `asm_longterm.csv` and `gsm_securities.csv` all 404. If either list is unavailable on a day, flag "surveillance: unknown", never "not in ASM". |
+| Trading holidays | `https://www.nseindia.com/api/holiday-master?type=trading` | ✅ Dict keyed by segment; **use `CM`**. Fields `tradingDate` (`DD-Mon-YYYY`), `weekDay`, `description`, `morning_session`, `evening_session`, `Sr_no`. ⚠️ Returns the **current calendar year only**, so 2023–2025 trading days must be derived from which bhavcopies exist (6.7). ⚠️ A **trailing `*` in `description` marks a Muhurat session, which is a trading day, not a closure** (6.7). |
+| Index data for "market tailwind" | `https://nsearchives.nseindia.com/content/indices/ind_close_all_{DDMMYYYY}.csv` | ✅ 153 rows, one per index. Columns `Index Name, Index Date, Open Index Value, High Index Value, Low Index Value, Closing Index Value, Points Change, Change(%), Volume, Turnover (Rs. Cr.), P/E, P/B, Div Yield`. The market-filter index is named exactly **`Nifty 50`** (title case). `Index Date` is `DD-MM-YYYY`. ⚠️ Numbers may omit the leading zero (`.11`, `-.13`) — use `float()`, not a strict decimal parser. |
+
+**Series codes verified in the bhavcopy (2026-12-09):** main board `EQ` 2,797 / `BE` 172 /
+`BZ` 32 = 3,001 rows; SME `SM` 391 / `ST` 80 / **`SZ` 1** = 472 rows. Everything else is
+government securities and debt (`GS`, `GB`, `TB`, `N*`, `SG`), rights entitlements (`RR`),
+or oddities (`IV`, `E1`, `BL`, `Y*`, `Z*`). Main-board rows all have `NewBrdLotQty = 1`;
+SME lot sizes run 60–11,250. After the `INF` ETF filter of 6.6 the **scannable universe
+on that date is 3,107**: 2,635 main board (EQ 2,431 + BE 172 + BZ 32) plus 472 SME.
+
+⚠️ The `BL` (block-deal window) series repeats an equity's ISIN on the same date at a
+different price — seen on `PAYTM` and `BLACKBUCK` on 2026-12-09 — so storing it would
+overwrite that day's real close. The series whitelist removes it, and the store keeps
+only rows in the configured series. Changing `[universe] main_series` or `sme_series`
+therefore requires re-running `--backfill`.
+
+**Five different date formats appear across these files** (`2026-12-09`, `09-Dec-2026`,
+`06-OCT-2008`, `08-Dec-26`, `09-12-2026`). `sources.py` parses each file's dates with that
+file's own explicit format and never guesses.
 
 ### 6.2 NSE client rules (`nse_client.py`)
 
 - One `requests.Session` with browser-like headers: `User-Agent` (a current desktop Chrome string), `Accept`, `Accept-Language: en-US,en;q=0.9`, `Referer: https://www.nseindia.com/`.
-- **Cookie warm-up:** before any `/api/` call, GET `https://www.nseindia.com/` (and the relevant page, e.g. `/companies-listing/corporate-filings-actions`) to receive cookies. Re-warm on 401/403.
+- **Cookie warm-up (VERIFIED):** `https://www.nseindia.com/` itself returns **403** even with full browser headers — do **not** use it as the warm-up page. GET `https://www.nseindia.com/all-reports` instead (200, sets `AKA_A2`, `_abck`, `bm_sz`, `nsit`), plus the relevant page before an API call, e.g. `/companies-listing/corporate-filings-actions` for corporate actions. Re-warm on 401/403.
+- Warm-up is only needed for `www.nseindia.com/api/*`. Plain file downloads from `nsearchives.nseindia.com` worked **without cookies**.
+- If the client sends `Accept-Encoding: gzip`, note that NSE's **404 page comes back gzipped** with a `text/html` content type. Decompress before inspecting a body, or a 404 looks like binary garbage.
 - At least `min_seconds_between_requests` between requests. Never parallel downloads.
-- Retry with backoff (2, 4, 8, 16 s) on timeouts, 429, 5xx. 404 on a bhavcopy for a weekday = probably a holiday or not yet published; decide using the holiday calendar.
+- Retry with backoff (2, 4, 8, 16 s) on timeouts, 429, 5xx. 404 on a bhavcopy for a weekday = probably a holiday or not yet published; decide using the holiday calendar. A 404 on **both** the UDiFF and the legacy URL for a date is what makes it "no session"; a 404 on UDiFF alone just means the date predates 2024-01-01.
 - Save every downloaded file **unchanged** to `data/raw/...` before parsing. Re-parsing must never need the network.
 - Log every request (URL, status, bytes, seconds) to the day's log file.
 
@@ -351,40 +378,102 @@ max_retries = 4
 
 ### 6.5 Corporate-action adjustment (`adjust.py`)
 
-Primary method, no external dependency:
+#### ❌ The original method does not work. Measured, phase 1.
+
+This section first specified deriving factors from NSE's own `prev_close`:
 
 ```
-for each security, for each date t with a previous trading date t-1:
-    raw_factor[t] = prev_close[t] / close[t-1]
-    if abs(1 - raw_factor[t]) > min_factor_change:
-        record an action at ex-date t with factor = raw_factor[t]
+raw_factor[t] = prev_close[t] / close[t-1]        # DOES NOT WORK
+```
+
+That assumes NSE adjusts `prev_close` on an ex-date. **It does not.** Across the whole
+3.5-year store, of 450 single-day close-to-close moves beyond ±40%, **437 had
+`prev_close[t] / close[t-1]` exactly 1.0** — in the UDiFF format and the legacy format
+alike. `PrvsClsgPric` / `PREVCLOSE` is simply the previous session's traded close.
+
+Worked example, IONEXCHANG's 1:10 split:
+
+| Date | close | prev_close |
+|---|---|---|
+| 2023-06-09 | 4322.50 | 4061.50 |
+| 2023-06-12 | **412.75** | **4322.50** ← unadjusted |
+
+Run on the real store, that method found **34 actions, 4 of them confirmed**. A split
+left unadjusted puts a false flip in every Supertrend crossing it, so this had to change.
+
+#### ✅ The method in use: corporate-action list first, prices to confirm
+
+```
+for each capital action (isin, ex_date, subject) in the corporate-action list:
+    factor = ratio stated in `subject`          # see the table below
+    if factor is None: flag only, never adjust
+    ex_session = first stored session on or after ex_date (within ca_match_days)
+    multiply together every factor for the same (isin, ex_session)
+    observed = close[ex_session] / close[previous session]
+    confirmed = |observed / factor - 1| <= ratio_tolerance
 cumulative adjustment for date d = product of factors of all actions with ex-date > d
 adjusted OHLC[d] = raw OHLC[d] × cumulative factor[d]
 adjusted volume[d] = raw volume[d] / cumulative factor[d]
+turnover is NOT adjusted: rupees traded is invariant under a split
 ```
 
-- Cross-check each detected action against the NSE corporate actions list (split/bonus/rights within ±3 trading days). Matched → `confirmed=True`. Unmatched → `confirmed=False`, still applied, and shown on the dashboard as "check: unconfirmed adjustment".
-- Overnight moves above `unexplained_gap_flag` with **no** factor (prev_close ≈ close[t-1]) are real price moves: do not adjust, but flag "big gap" for that day.
-- Ordinary dividends usually do not change `prev_close`; small factors below the threshold are ignored by design (TradingView also does not adjust for dividends by default; VERIFY by comparing a stock with a large dividend).
+This inverts the original "never compute a factor from `subject`", which was written on
+the assumption that `prev_close` would do the job. Prices now **confirm** a factor
+instead of producing one. Result on the real store: **300 factors across 267 securities,
+299 confirmed** by the actual ex-date price move.
+
+| `subject` | Factor | Count |
+|---|---|---|
+| `Face Value Split (Sub-Division) - From Rs 10/- To Re 1/-` | new ÷ old face value = 0.1 | 158 |
+| `Bonus 1:1` (a new per b held) | b ÷ (a + b) = 0.5 | 127 |
+| `Consolidation Of Equity Shares From Re 1 To Rs 10` | new ÷ old = 10.0 | 1 |
+| a split **and** a bonus on one ex-date | the two multiplied | 15 |
+
+**Never adjusted, flagged only** — none states a ratio NSE's data can pin down:
+
+| `subject` | Why | Count |
+|---|---|---|
+| `Rights 4:5 @ Premium Rs 14/-` | the price effect depends on the subscription price | 159 |
+| `Demerger` | depends on the spun-off entity's value | 46 |
+| `Scheme Of Arrangement - Bonus Ncrps 46:1` | a bonus of **preference shares**, not equity: it moved TVSHLTD's close by 2.7%, not 98% | 6 |
+
+Rules that still hold:
+
+- Same-date actions **multiply**, never replace one another. SARVESHWAR did a 1:10 split
+  and a 2:1 bonus on 2023-09-15: 0.1 × ⅓ = 0.0333, and prices moved 0.0338.
+- Overnight moves above `unexplained_gap_flag` with **no** applied factor are real price
+  moves: do not adjust, flag "big gap". 239 securities carry that flag, mostly penny and
+  SME names where a 50% day is ordinary.
+- A factor whose `confirmed` is false is **still applied**, and shown on the dashboard as
+  "check: unconfirmed adjustment" (spec 9.3 `UNCONFIRMED_ADJ`).
+- Ordinary dividends are not adjusted, as TradingView does not by default.
 - Store factors in `data/factors.parquet` (`isin, ex_date, factor, confirmed, source`).
+
+**Known limitation.** Rights issues and demergers are left unadjusted, so a stock that
+had one will not match TradingView, which does adjust for them. 205 securities are
+affected. Closing that needs a source for the spun-off value or the rights subscription
+price, which no free NSE file provides.
 
 ### 6.6 Universe (`universe.py`), rebuilt every scan date
 
 1. All securities in that day's bhavcopy whose series is in `main_series` or (`include_sme` and in `sme_series`).
-2. Remove ETFs, mutual fund units, bonds, government securities, rights entitlements, warrants (use the equity list files: keep only ISINs present in `EQUITY_L.csv` or `SME_EQUITY_L.csv`; ISINs starting `INF` are funds).
-3. Tag each: `board` = main / SME, `is_penny` = close < `penny.max_price`, `lot_size`, `t2t` = series in {BE, BZ} (and SME, which is also trade-to-trade on NSE Emerge; VERIFY).
+2. Remove ETFs, mutual fund units, bonds, government securities, rights entitlements and warrants. **The series whitelist in step 1 already removes bonds (`GS/GB/TB/N*/SG`), rights entitlements (`RR`) and the `IV/E1/BL/Y*/Z*` oddities.** What is left to exclude is funds and ETFs, which are **exactly the ISINs starting `INF`** — verified: of the 3,001 main-series rows on 2026-12-09, the 366 absent from `EQUITY_L.csv` were all and only `INF` ISINs, so the ISIN-prefix rule and equity-list membership select the same set. **Use the `INF` prefix rule**, not list membership: it needs no list file, so a stale or failed `EQUITY_L.csv` download cannot silently drop real stocks. The equity lists supply name, listing date and face value only.
+3. Tag each: `board` = main / SME, `is_penny` = close < `penny.max_price`, `lot_size` (from the bhavcopy's `NewBrdLotQty`; `SME_EQUITY_L.csv` has no lot column), `t2t` = series in {BE, BZ} (and SME, which is also trade-to-trade on NSE Emerge; **still VERIFY — not answerable from any NSE file checked in phase 1; needs a circular or the owner's broker**).
 4. Exclude: no trades in the last `no_trade_days_exclude` sessions (suspended/illiquid). Put in "excluded" table with a reason, shown on the dashboard.
 5. Stocks with fewer than `min_candles` adjusted candles → "too new" list (shown on dashboard, not scanned).
 
 ### 6.7 Calendar (`calendar.py`)
 
-- Trading days = weekdays minus NSE trading holidays, plus special sessions (budget-day Saturdays, Muhurat).
-- **Muhurat session** (short evening session on Diwali): if it appears as its own date, it is a normal candle on that date. If NSE publishes it in a way that duplicates a date, merge into that date (open = first, high = max, low = min, close = last, volume summed). VERIFY how the bhavcopy represents it by checking the 2025 and 2026 Muhurat dates.
+- ⚠️ **Trading days are NOT "weekdays minus holidays".** Verified counter-example: NSE published a full bhavcopy (3,550 rows, `TradDt=2026-11-08`) for **Sunday 08-Nov-2026**, the Muhurat session. Weekend sessions are real.
+- **The holiday master's `*` marks a trading day, not a closure.** In the `CM` list, `08-Nov-2026 | Sunday | "Diwali Laxmi Pujan*"` carries a trailing `*` on the description. Rows whose `description` ends in `*` are special sessions and must be **included** as trading days; all other `CM` rows are closures.
+- **The authority on whether a date traded is whether a bhavcopy exists for it.** The holiday master covers the current calendar year only, so for the 2023–2025 backfill the calendar is derived from which bhavcopy files downloaded successfully: the store's set of dates *is* the trading calendar for the past. Cache the derived set in `data/raw/lists/trading_days.json` so that re-deriving it needs no network. Use the holiday master only forward-looking, to decide whether today's missing file means "holiday" or "not published yet".
+- **Muhurat session** (short session on Diwali): verified to appear as **its own date with a normal candle** and the ordinary `SsnId=F1` — on both 2025-10-21 and 2026-11-08. **No duplicate-date case was observed on either date, so the merge logic previously specified here is not built.** If a duplicate date ever does appear, the integrity check in 6.4 will log it as differing values for an existing date; build the merge then.
 - `missing_trading_days(store)`: trading days after the last stored date up to today (today only after 18:00 IST).
 
 ### 6.8 Backfill
 
 - First run downloads 3 years + 6 months of bhavcopies (3 years for the backtest plus 120 candles of warm-up), about 870 trading days. At 1 request/second plus parsing this takes roughly 20–40 minutes. Show a progress bar, and make it resumable (skip dates whose raw file exists).
+- Dates on or after **2024-01-01** come from UDiFF; earlier dates fall back to the legacy `cm<DDMONYYYY>bhav.csv.zip`. The fallback is driven by a 404, not by a date constant, so the exact changeover never has to be maintained.
 - Delisted stocks remain in old bhavcopies, so the backtest naturally includes them (no survivorship bias). Do **not** filter the backtest universe by today's equity list.
 
 ---
@@ -569,7 +658,7 @@ Every stock in the universe gets exactly one `state_code` per date, including "n
 | `SME` (+ `lot_size`) | board = SME |
 | `T2T` | series BE/BZ (or SME, VERIFY) |
 | `ASM:<stage>` / `GSM:<stage>` / `SURV:unknown` | from surveillance lists |
-| `BAND:<2/5/10/20>` | price band |
+| `BAND:<2/5/10/20>` or `BAND:none` | price band from `sec_list_<DDMMYYYY>.csv`. ⚠️ The file's `Band` column also carries the non-numeric value **`No Band`**, which is the majority value for large liquid stocks → `BAND:none`. A symbol missing from the file → no flag, not `BAND:none`. |
 | `UC_DAYS:<n>` | upper-circuit closes in the last 10 days (n ≥ 3 on low volume = operator warning) |
 | `LOW_DELIVERY` | deliv_pct < 20% (if available) |
 | `UNCONFIRMED_ADJ` | an adjustment in the last 250 candles was not matched to a corporate action |
@@ -881,14 +970,15 @@ Section 14 (signal study: successes per 100 per setup) and section 15 (trading s
 ## 19. VERIFY list, risks and known pitfalls
 
 **VERIFY before relying on (phase 1–2):**
-1. Every URL and column in 6.1, especially the UDiFF bhavcopy URL, whether SME series are in it, and the SME series codes.
-2. Corporate actions, surveillance, price band and holiday endpoints (they change; they need cookie warm-up).
-3. TradingView cloud `plot_offset` (25 vs 26) against the owner's chart.
-4. TradingView Supertrend direction and ATR seeding (golden tests).
-5. Whether SME stocks are all trade-to-trade.
-6. TradingView symbol format for SME stocks (chart link).
-7. Current Indian transaction charges (15.3).
-8. How Muhurat sessions appear in the bhavcopy.
+1. ✅ **DONE 2026-12-09** — every URL and column in 6.1. SME series **are** in the UDiFF bhavcopy; codes are `SM`, `ST` and `SZ`. Evidence in `docs/SOURCES.md`, samples in `tests/fixtures/`.
+2. ✅ **DONE 2026-12-09** — corporate actions, ASM, GSM, price band and holiday endpoints all reachable. GSM needed a URL the spec did not have (`/api/reportGSM`); there is no CSV version of either surveillance list.
+3. ⬜ TradingView cloud `plot_offset` (25 vs 26) against the owner's chart — phase 2, needs the owner.
+4. ⬜ TradingView Supertrend direction and ATR seeding (golden tests) — phase 2.
+5. ⬜ Whether SME stocks are all trade-to-trade — **not answerable from any NSE file checked in phase 1.** `sec_list` gives SME securities a price band but says nothing about T2T. Needs an NSE circular or the owner's broker. Until then `t2t` for SME is an assumption, flagged as such.
+6. ⬜ TradingView symbol format for SME stocks (chart link) — not an NSE source.
+7. ⬜ Current Indian transaction charges (15.3) — not an NSE source, phase 3.
+8. ✅ **DONE 2026-12-09** — Muhurat appears as its own date with a normal candle and `SsnId=F1` (checked 2025-10-21 and 2026-11-08). No duplicate-date case exists, so 6.7's merge is not built. The real finding is that **2026-11-08 was a Sunday**, so the trading calendar cannot be derived from weekdays.
+9. ⬜ **New:** NSE edits these files without notice — the UDiFF reserved columns were renamed `Rsvd1`→`Rsvd01` between 2024 and 2026. Parsers select by column name and are covered by fixture tests; re-run those tests whenever a download looks wrong.
 
 **Risks**
 - NSE blocks or changes file formats without notice → raw files are kept; parsers are per-format with fixture tests; failures show red in the dashboard header, never silent.

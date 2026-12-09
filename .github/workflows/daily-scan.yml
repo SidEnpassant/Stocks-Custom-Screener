@@ -11,7 +11,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12", cache: pip }
-      - run: pip install -r requirements.txt
+      # v1 keeps its own dependency list. requirements.txt now belongs to v2, which
+      # drops yfinance (BUILD_SPEC section 3) and never runs in CI. Phase 4 deletes
+      # this workflow along with the rest of v1.
+      - run: pip install yfinance pandas numpy requests
       - run: python scanner.py
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}

@@ -1,0 +1,152 @@
+# Every threshold and setting for the NSE scanner. Code reads these through
+# scanner.config.CFG. Changing a value here must never require a code change.
+#
+# Sources and series codes were verified live on 2026-12-09; see docs/SOURCES.md.
+
+[supertrend]
+# (length, factor), fast -> slow. The slow one is always the last.
+trio = [[10, 1.0], [11, 2.0], [12, 3.0]]
+
+[ichimoku]
+conversion = 9
+base = 26
+span_b = 52
+lagging = 26
+shift = 26
+# TradingView built-in plots leading spans with offset = shift - 1 and lagging with
+# offset = -(lagging - 1). Phase 2 VERIFY against the owner's chart; set to 26 if 25
+# does not match.
+plot_offset = 25
+
+[windows]
+fresh_flip_candles = 3        # 3rd Supertrend "turned green fresh"
+fresh_breakout_candles = 5    # "crossed above cloud top fresh"
+weakening_lookback = 5        # a Supertrend flipped RED within this many candles -> weakening
+whipsaw_lookback = 10         # slow ST flipped green and back red within this -> reject
+retest_lookback = 5           # setup G
+
+[distance]
+near_pct = 3.0                # "near": within min(near_pct %, near_atr x ATR14)
+near_atr = 1.0
+cloud_near_pct = 5.0          # cloud top within this % counts as "near" for state map columns
+stretched_cloud_pct = 15.0    # more than this above cloud top -> reject (too stretched)
+stretched_slow_st_atr = 3.0   # more than this x ATR above slow ST -> reject
+
+[checks]
+thin_cloud_pct = 4.0          # check 5: cloud thickness under this % of price
+breakout_volume_mult = 1.5    # check 6
+fail_threshold = 3            # failing this many of 6 -> H (warning)
+
+[universe]
+main_series = ["EQ", "BE", "BZ"]
+# VERIFIED 2026-12-09 in the UDiFF bhavcopy: SM 391, ST 80, SZ 1 rows.
+sme_series = ["SM", "ST", "SZ"]
+include_sme = true
+# Funds and ETFs. Verified equivalent to equity-list membership (366/366 of the
+# main-series rows absent from EQUITY_L.csv had an INF ISIN), and needs no list file,
+# so a stale list download cannot silently drop real stocks. See docs/SOURCES.md s4.
+exclude_isin_prefix = "INF"
+min_candles = 120             # fewer -> "too new"
+no_trade_days_exclude = 5     # no trades in last N sessions -> excluded
+
+[penny]
+max_price = 10.0              # close < 10 -> penny list
+min_turnover_inr = 1_000_000  # Rs 10 lakh 20-day average turnover
+max_zero_volume_days = 3      # in last 60 sessions
+upper_circuit_lookback = 10
+
+[liquidity]
+main_min_turnover_inr = 10_000_000  # Rs 1 crore 20-day average turnover (main, non-penny)
+sme_min_turnover_inr = 1_000_000    # Rs 10 lakh for SME (DEFAULT, see spec section 20)
+
+[adjust]
+# VERIFIED 2026-12-09: NSE's prev_close is the previous day's UNADJUSTED close in both
+# bhavcopy formats, so factors cannot be derived from it (437 of 450 large jumps showed
+# prev_close/close[t-1] == 1.0). Factors therefore come from the corporate-action list,
+# with the ratio read out of its `subject` text. See docs/SOURCES.md and BUILD_SPEC 6.5.
+min_factor_change = 0.02      # |1 - factor| below this is not worth recording
+unexplained_gap_flag = 0.35   # a move this big with no applied factor -> BIG_GAP flag
+ca_match_days = 3             # map an ex-date to a session within +/- this many days
+# How far the observed close-to-close ratio may differ from the ratio stated in the
+# text before the factor is marked unconfirmed (it is still applied). The ex-date's own
+# genuine price move is inside this slack.
+ratio_tolerance = 0.25
+# Subjects worth examining. "rights" and "demerger" are included so they can be
+# FLAGGED: neither states a price factor that is derivable from NSE data, so neither is
+# ever adjusted.
+ca_keywords = ["split", "sub-division", "bonus", "rights", "consolidat", "face value", "demerger"]
+
+[score]
+weights = { setup_quality = 20, checklist = 20, freshness = 15, distance = 10, volume = 10, speed = 10, room = 10, market = 5 }
+volume_cap = 3.0
+
+[schedule]
+scan_time = "19:00"
+retry_until = "23:00"
+retry_every_minutes = 20
+
+[backtest]
+years = 3
+horizons = [5, 10, 20]
+success_target_pct = 10.0     # also report 5 and 15
+extra_targets_pct = [5.0, 15.0]
+max_days = 20
+cost_round_trip_pct = 0.25    # quick-study approximation; simulation uses costs.py
+sweep_fresh = [2, 3, 4, 5]
+sweep_near_pct = [2.0, 3.0, 4.0, 5.0]
+
+[simulation]
+start_capital_inr = 100_000
+max_open_trades = 10
+slippage_pct = { large = 0.1, mid = 0.2, small = 0.3, penny = 1.0, sme = 1.0 }
+luck_check_runs = 10_000
+setups_traded = ["A", "B", "C", "D", "E", "F", "G", "I", "J", "L"]
+
+[nse]
+min_seconds_between_requests = 1.0
+timeout_seconds = 30
+max_retries = 4
+retry_backoff_seconds = [2, 4, 8, 16]
+user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+# VERIFIED: https://www.nseindia.com/ itself returns 403 even with browser headers.
+# /all-reports returns 200 and sets the cookies the /api/ endpoints need.
+warmup_url = "https://www.nseindia.com/all-reports"
+corporate_actions_warmup_url = "https://www.nseindia.com/companies-listing/corporate-filings-actions"
+
+[sources]
+# All verified live on 2026-12-09. {ymd} = YYYYMMDD, {dmy} = DDMMYYYY,
+# {yyyy} = 2023, {mon} = JUN, {ddmonyyyy} = 15JUN2023.
+udiff_bhavcopy = "https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_{ymd}_F_0000.csv.zip"
+legacy_bhavcopy = "https://nsearchives.nseindia.com/content/historical/EQUITIES/{yyyy}/{mon}/cm{ddmonyyyy}bhav.csv.zip"
+bhavdata_full = "https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_{dmy}.csv"
+equity_list = "https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv"
+sme_equity_list = "https://nsearchives.nseindia.com/emerge/corporates/content/SME_EQUITY_L.csv"
+symbol_change = "https://nsearchives.nseindia.com/content/equities/symbolchange.csv"
+corporate_actions = "https://www.nseindia.com/api/corporates-corporateActions?index=equities&from_date={from_date}&to_date={to_date}"
+price_bands = "https://nsearchives.nseindia.com/content/equities/sec_list_{dmy}.csv"
+asm = "https://www.nseindia.com/api/reportASM"
+gsm = "https://www.nseindia.com/api/reportGSM"
+holidays = "https://www.nseindia.com/api/holiday-master?type=trading"
+index_close = "https://nsearchives.nseindia.com/content/indices/ind_close_all_{dmy}.csv"
+# First date the UDiFF format exists. Every 2023 date tested returns 404; 2024-01-01
+# is the first that works. The downloader still decides by 404 and falls back to the
+# legacy format, so this value is informational only.
+udiff_first_date = 2024-01-01
+
+[backfill]
+# 3 years for the backtest + 6 months so the first scanned date already has 120 candles.
+years = 3
+extra_months = 6
+# The index for the "market tailwind" score factor and the backtest regime split.
+market_index = "Nifty 50"
+
+[store]
+# Delivery % is a nice-to-have: it has no ISIN and needs a second request per date,
+# so the backfill can skip it and the daily scan can pick it up.
+fetch_delivery_on_backfill = false
+# Index closes are one file per date too, and nothing before phase 2's score factor
+# needs them, so the backfill skips them as well. Use --with-index to include them.
+fetch_index_on_backfill = false
+# Days buffered before the per-ISIN Parquet files are rewritten. Higher = fewer file
+# rewrites but more memory; 180 is about 200 MB and 7 flushes over a 3.5-year backfill.
+flush_every_days = 180
