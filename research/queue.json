@@ -1,0 +1,30 @@
+{
+ "note": "Written by the dashboard's Request Claude research button. Claude reads this when asked to research your picks; see RESEARCH_INSTRUCTIONS.md.",
+ "requests": [
+  {
+   "symbol": "DMART",
+   "isin": "INE192R01011",
+   "requested_at": "2026-12-10T00:21:16+05:30",
+   "scan_date": "2026-12-09",
+   "state_code": "B",
+   "status": "done",
+   "report_path": "research/reports/2026-12-09/DMART.md"
+  },
+  {
+   "symbol": "POONAWALLA",
+   "isin": "INE511C01022",
+   "requested_at": "2026-12-10T00:21:16+05:30",
+   "scan_date": "2026-12-09",
+   "state_code": "G",
+   "status": "pending"
+  },
+  {
+   "symbol": "FORTIS",
+   "isin": "INE061F01013",
+   "requested_at": "2026-12-10T00:21:16+05:30",
+   "scan_date": "2026-12-09",
+   "state_code": "G",
+   "status": "pending"
+  }
+ ]
+}

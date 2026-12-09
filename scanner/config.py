@@ -28,6 +28,12 @@ MATCH_HISTORY_PATH = DATA / "match_history.parquet"
 TRADING_DAYS_PATH = RAW_LISTS / "trading_days.json"
 LOCK_PATH = DATA / ".scan.lock"
 
+# Claude research (spec 16). Kept outside data/ because the reports are written work
+# worth committing, not derived data that can be rebuilt from NSE.
+RESEARCH = ROOT / "research"
+RESEARCH_QUEUE_PATH = RESEARCH / "queue.json"
+RESEARCH_REPORTS = RESEARCH / "reports"
+
 
 class Section:
     """A read-only, attribute-access view of one config.toml table."""

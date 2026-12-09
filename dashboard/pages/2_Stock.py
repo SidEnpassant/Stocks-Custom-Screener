@@ -13,6 +13,7 @@ import streamlit as st
 from dashboard.charts import stock_chart
 from dashboard.common import (_stamp, available_dates, header, load_match_history,
                               load_results, load_stock)
+from scanner import research_queue
 from scanner.checks import CHECK_NAMES
 from scanner.states import SETUPS, name_of
 
@@ -125,6 +126,61 @@ else:
     st.dataframe(mine[[c for c in columns if c in mine.columns]].sort_values(
         "date", ascending=False), width="stretch", hide_index=True)
 
+# -- Claude research (spec 16)
 st.divider()
-st.caption("Claude research arrives in phase 5: a button here will queue this stock "
-           "and an Analysis panel will show the report.")
+st.subheader("Claude research")
+
+queued = {r.key: r for r in research_queue.load()}
+scan_date = dates[0]
+mine_key = (symbol.upper(), scan_date)
+existing = queued.get(mine_key)
+
+left, right = st.columns([1, 2])
+with left:
+    if existing is None:
+        if st.button("Request Claude research", type="primary", width="stretch"):
+            research_queue.add(symbol, str(row["isin"]) if row is not None else "",
+                               scan_date,
+                               str(row["state_code"]) if row is not None else "")
+            st.rerun()
+    elif existing.status == research_queue.PENDING:
+        st.info("Queued and waiting.")
+        if st.button("Remove from the queue", width="stretch"):
+            research_queue.remove(symbol, scan_date)
+            st.rerun()
+    elif existing.status == research_queue.DONE:
+        st.success("Researched.")
+    else:
+        st.error(f"Failed: {existing.error or 'unknown'}")
+        if st.button("Queue it again", width="stretch"):
+            research_queue.remove(symbol, scan_date)
+            research_queue.add(symbol, str(row["isin"]) if row is not None else "",
+                               scan_date,
+                               str(row["state_code"]) if row is not None else "")
+            st.rerun()
+
+with right:
+    waiting = research_queue.pending()
+    if waiting:
+        st.caption(
+            f"{len(waiting)} stock(s) waiting: "
+            + ", ".join(f"{r.symbol} ({r.scan_date})" for r in waiting[:12])
+            + ". Open Claude in this project folder and say **\"research my picks\"**."
+        )
+    else:
+        st.caption("Nothing waiting. Queue a stock and then tell Claude "
+                   "**\"research my picks\"** in this folder.")
+
+reports = research_queue.reports_for(symbol)
+if reports:
+    newest = reports[0]
+    st.markdown(f"#### Analysis - {research_queue.report_date(newest)}")
+    st.markdown(newest.read_text(encoding="utf-8"))
+    if len(reports) > 1:
+        st.markdown("#### Older reports")
+        for path in reports[1:]:
+            with st.expander(f"{research_queue.report_date(path)}"):
+                st.markdown(path.read_text(encoding="utf-8"))
+else:
+    st.caption(f"No report for {symbol} yet. Reports are written to "
+               f"`research/reports/<scan date>/{symbol.upper()}.md`.")
