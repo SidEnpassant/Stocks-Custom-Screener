@@ -11,7 +11,7 @@ import pandas as pd
 import streamlit as st
 
 from dashboard.common import (_stamp, available_dates, header, load_results,
-                              match_table, show_table)
+                              match_table, show_table, shown_only)
 
 header("Penny and SME")
 
@@ -38,7 +38,9 @@ def has_flag(row, flag: str) -> bool:
 
 penny = results["flags"].map(lambda v: has_flag(v, "PENNY"))
 sme = results["board"] == "SME"
-subset = results.loc[(penny | sme) & (results["group"] != "Not shown")].copy()
+shown = shown_only(results)
+subset = shown.loc[penny.reindex(shown.index, fill_value=False)
+                   | (shown["board"] == "SME")].copy()
 
 which = st.radio("Show", ["Both", "Penny only", "SME only"], horizontal=True)
 if which == "Penny only":

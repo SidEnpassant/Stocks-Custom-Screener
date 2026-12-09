@@ -10,7 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import streamlit as st
 
 from dashboard.common import (_stamp, available_dates, filters, header, load_results,
-                              match_table, show_table, tiles)
+                              match_table, show_table,
+                              shown_only, tiles)
 
 header("Today")
 
@@ -26,7 +27,7 @@ if results.empty:
     st.warning(f"No results stored for {chosen}.")
     st.stop()
 
-tiles(results.loc[results["group"] != "Not shown"])
+tiles(shown_only(results))
 st.divider()
 
 shown = filters(results, key="today")

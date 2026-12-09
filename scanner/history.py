@@ -56,9 +56,13 @@ def collect_matches(dates: list[date] | None = None) -> pd.DataFrame:
     if not frames:
         return pd.DataFrame(columns=MATCH_COLUMNS)
     out = pd.concat(frames, ignore_index=True)
-    for column in MATCH_COLUMNS:
+    # typed explicitly: pandas 3 raises rather than silently upcasting, so a bool
+    # written into a float64 outcome column would blow up mid-rebuild
+    for column in ("ret_5d", "ret_10d", "ret_20d", "max_gain_20d", "max_drop_20d"):
         if column not in out.columns:
-            out[column] = np.nan
+            out[column] = pd.Series([np.nan] * len(out), dtype="float64")
+    if "hit_10pct_before_stop" not in out.columns:
+        out["hit_10pct_before_stop"] = pd.Series([pd.NA] * len(out), dtype="boolean")
     return out[MATCH_COLUMNS].drop_duplicates(subset=["date", "isin"], keep="last")
 
 
@@ -116,8 +120,11 @@ def _outcomes_for(history: pd.DataFrame, day: date, entry_close: float) -> dict:
             if stopped:
                 hit = False
                 break
-        # only decided once the window is complete or an outcome happened
-        if hit is not None or last - i >= 20:
+        # Only judged once the FULL 20-day window has passed. Recording an early
+        # outcome sooner would inflate the rate: the rows still pending are exactly
+        # the ones that have neither hit +10% nor stopped, and the backtest counts
+        # those as failures. Waiting keeps this number comparable with spec 14.2.
+        if last - i >= 20:
             out["hit_10pct_before_stop"] = bool(hit) if hit is not None else False
     return out
 
@@ -133,6 +140,7 @@ def fill_outcomes(matches: pd.DataFrame) -> pd.DataFrame:
     index = store.read_index()
     out = matches.copy()
 
+    out["hit_10pct_before_stop"] = out["hit_10pct_before_stop"].astype("boolean")
     needs = out["ret_20d"].isna() | out["hit_10pct_before_stop"].isna()
     for isin, group in out.loc[needs].groupby("isin"):
         stem = index.get(str(isin))

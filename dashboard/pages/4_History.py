@@ -1,7 +1,12 @@
 """History: how past matches actually turned out (spec 12, page 4).
 
-This is the live forward-test record. Unlike the Backtest page, nothing here is
-hindsight: every row was a match the scanner showed on the day, measured afterwards.
+Every row is a match the scanner produced for a date, measured afterwards through the
+live scan path rather than the backtest's vectorized one -- so the two agreeing is a
+cross-check worth having.
+
+It becomes a true FORWARD test only for dates scanned on the evening they happened.
+The dates loaded by `--scan-dates` at setup were scanned retrospectively; they use the
+same data the backtest does and carry the same hindsight. The page says which is which.
 """
 
 from __future__ import annotations
@@ -50,12 +55,22 @@ subset = matches.loc[matches["state_code"].isin(chosen)]
 if isinstance(span, tuple) and len(span) == 2:
     subset = subset.loc[(subset["date"] >= span[0]) & (subset["date"] <= span[1])]
 
+st.info(
+    "Dates scanned on the evening they happened are a genuine forward test. Dates "
+    "loaded retrospectively at setup are not: they cover the same ground as the "
+    "Backtest page. Judge this page on the rows dated after you installed the scanner."
+)
+
 st.subheader("Record per setup")
 record = per_setup_record(subset)
 st.dataframe(record, width="stretch", hide_index=True)
-st.caption("`measured_20d` is how many of those matches are old enough to judge; "
-           "`decided` counts the ones where +10% or the stop has already happened. "
-           "Read the percentages only once those numbers are large.")
+st.caption(
+    "`measured_20d` and `decided` are how many of those matches have had a full 20 "
+    "trading days to play out. A match is only judged once that window is complete - "
+    "counting early winners sooner would flatter the rate, because the matches still "
+    "pending are exactly the ones that have neither hit +10% nor stopped. Read the "
+    "percentages only once those counts are large."
+)
 
 st.subheader("Every recorded match")
 st.dataframe(subset.sort_values("date", ascending=False), width="stretch",

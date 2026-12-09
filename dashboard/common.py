@@ -174,6 +174,17 @@ def catch_up_on_open() -> None:
             st.code(output[-4000:] or "(no output)")
 
 
+def shown_only(results: pd.DataFrame) -> pd.DataFrame:
+    """Rows that belong in a match table.
+
+    Drops the downtrend cells ("Not shown") and the rejected stocks, which spec 8.5
+    puts in their own table with their reasons rather than inside a group.
+    """
+    if results.empty:
+        return results
+    return results.loc[~results["group"].isin(["Not shown", "Rejected"])]
+
+
 def st_states(row: pd.Series) -> str:
     """"G G R 1.8%" - the colours, plus how far the red line is (spec 12, page 1)."""
     letters = " ".join("G" if row.get(f"st{n}_green") else "R" for n in (1, 2, 3))
@@ -204,7 +215,7 @@ def filters(results: pd.DataFrame, *, key: str) -> pd.DataFrame:
     """The sidebar filters of spec 12, page 1. Returns the filtered frame."""
     if results.empty:
         return results
-    shown = results.loc[results["group"] != "Not shown"].copy()
+    shown = shown_only(results).copy()
 
     with st.sidebar:
         st.header("Filters")

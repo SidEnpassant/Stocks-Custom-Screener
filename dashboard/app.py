@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import streamlit as st
 
-from dashboard.common import catch_up_on_open, header, load_results, _stamp, tiles
+from dashboard.common import catch_up_on_open, header, load_results, shown_only, _stamp, tiles
 from scanner.config import CFG
 
 summary = header("NSE Supertrend + Ichimoku scanner")
@@ -25,7 +25,7 @@ if results.empty:
     st.info("No scan results yet. Press **Refresh data** above, or run "
             "`run_scan.bat`.")
 else:
-    tiles(results.loc[results["group"] != "Not shown"])
+    tiles(shown_only(results))
 
 st.divider()
 left, right = st.columns(2)
