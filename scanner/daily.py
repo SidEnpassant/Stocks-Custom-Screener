@@ -21,6 +21,8 @@ import sys
 import time
 from datetime import date, datetime, timedelta
 
+import pandas as pd
+
 from . import adjust, sources, store, universe
 from .calendar import TradingCalendar, backfill_start, latest_possible_session, today_ist
 from .config import CFG, INDEX_HISTORY_PATH, LOCK_PATH, RAW_LISTS, ensure_dirs
@@ -98,7 +100,8 @@ def fetch_corporate_actions(client: NseClient, start: date, end: date) -> int:
 def load_days(client: NseClient, days: list[date], *, with_delivery: bool,
               with_index: bool, calendar: TradingCalendar) -> dict:
     """Download, parse and store a list of candidate dates. Returns a summary."""
-    summary = {"sessions": 0, "no_session": 0, "rows": 0, "failed": [], "problems": []}
+    summary = {"sessions": 0, "no_session": 0, "rows": 0, "failed": [], "problems": [],
+               "loaded_dates": []}
     if not days:
         return summary
 
@@ -136,6 +139,7 @@ def load_days(client: NseClient, days: list[date], *, with_delivery: bool,
             calendar.record_session(day)
             summary["sessions"] += 1
             summary["rows"] += len(frame)
+            summary["loaded_dates"].append(day.isoformat())
 
             if with_index:
                 try:
@@ -233,8 +237,55 @@ def backfill_index() -> dict:
     return summary
 
 
+def scan_dates(days: list[date], *, progress: bool = True) -> dict:
+    """Spec 13 step 4: classify each date, write its results file, refresh history.
+
+    The universe is rebuilt per date from that date's own bhavcopy with stats truncated
+    to it, so scanning a past date does not see a stock that had not listed yet.
+    """
+    from . import history, scan, universe
+
+    summary = {"scanned": 0, "dates": [], "failed": []}
+    if not days:
+        return summary
+
+    lists = sources.read_lists()
+    names = pd.concat(
+        [f for f in (lists.get("equity_list"), lists.get("sme_equity_list"))
+         if f is not None and not f.empty],
+        ignore_index=True) if lists else pd.DataFrame()
+
+    started = time.monotonic()
+    for n, day in enumerate(sorted(days), start=1):
+        if progress:
+            _progress(n, len(days), f"scan {day}", started)
+        frame = sources.parse_local_bhavcopy(day)
+        if frame is None or frame.empty:
+            log.warning("%s: no raw file to scan", day)
+            summary["failed"].append(day.isoformat())
+            continue
+        try:
+            stats = universe.history_stats(as_of=day)
+            built = universe.build(universe.filter_securities(frame), names=names,
+                                   stats=stats, day=day)
+            result = scan.scan_date(day, built)
+            scan.write_results(result)
+            summary["scanned"] += 1
+            summary["dates"].append(day.isoformat())
+        except Exception as e:
+            log.error("scan of %s failed: %r", day, e)
+            summary["failed"].append(day.isoformat())
+    if progress:
+        sys.stderr.write("\n")
+
+    if summary["scanned"]:
+        history.rebuild()
+    return summary
+
+
 def run(*, backfill: bool = False, only: date | None = None, with_delivery: bool | None = None,
-        with_index: bool | None = None, refresh_lists: bool = True) -> tuple[int, dict]:
+        with_index: bool | None = None, refresh_lists: bool = True,
+        no_scan: bool = False) -> tuple[int, dict]:
     """Do the whole catch-up. Returns (exit_code, summary)."""
     ensure_dirs()
     setup_logging()
@@ -275,9 +326,12 @@ def run(*, backfill: bool = False, only: date | None = None, with_delivery: bool
             summary["factors_confirmed"] = (int(factors["confirmed"].sum())
                                             if len(factors) else 0)
 
-    # Phase 2 wires the scan in here (spec 13 step 4): results/DATE.parquet, match
-    # history, latest.json. Until then this command only builds the data layer.
-    summary["scanned"] = 0
+    # spec 13 step 4: classify every newly loaded date
+    loaded = [date.fromisoformat(d) for d in summary.get("loaded_dates", [])]
+    if loaded and not no_scan:
+        summary.update(scan_dates(loaded))
+    else:
+        summary["scanned"] = 0
 
     today = today_ist()
     missing_today = (only is None and not backfill
@@ -299,6 +353,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="also download the index close file for each date")
     parser.add_argument("--no-lists", action="store_true",
                         help="skip refreshing the equity/surveillance/holiday files")
+    parser.add_argument("--no-scan", action="store_true",
+                        help="download and store only; do not classify the new dates")
+    parser.add_argument("--scan-dates", metavar="N", type=int,
+                        help="re-scan the last N stored sessions (no network)")
     parser.add_argument("--index-backfill", action="store_true",
                         help="download the index close file for every stored session and "
                              "cache data/index_history.parquet (needed by the backtest)")
@@ -310,7 +368,11 @@ def main(argv: list[str] | None = None) -> int:
     only = date.fromisoformat(args.date) if args.date else None
     try:
         with Lock():
-            if args.index_backfill:
+            if args.scan_dates:
+                setup_logging()
+                sessions = sorted(TradingCalendar.load().sessions)
+                code, summary = 0, scan_dates(sessions[-int(args.scan_dates):])
+            elif args.index_backfill:
                 code, summary = 0, backfill_index()
             elif args.rebuild_store:
                 code, summary = 0, rebuild_store()
@@ -321,21 +383,24 @@ def main(argv: list[str] | None = None) -> int:
                     with_delivery=True if args.with_delivery else None,
                     with_index=True if args.with_index else None,
                     refresh_lists=not args.no_lists,
+                    no_scan=args.no_scan,
                 )
     except RuntimeError as e:
         log.error("%s", e)
         return 1
 
+    # each command fills a different subset of the summary, so read it defensively
     print(
-        f"\nsessions loaded: {summary['sessions']}"
-        f"\nno session:      {summary['no_session']}"
-        f"\nrows parsed:     {summary['rows']:,}"
-        f"\nfailed dates:    {len(summary['failed'])}"
+        f"\nsessions loaded: {summary.get('sessions', 0)}"
+        f"\nno session:      {summary.get('no_session', 0)}"
+        f"\nrows parsed:     {summary.get('rows', 0):,}"
+        f"\nfailed dates:    {len(summary.get('failed', []))}"
         f"\nfactors:         {summary.get('factors', 0)}"
         f" ({summary.get('factors_confirmed', 0)} confirmed)"
-        f"\nintegrity notes: {len(summary['problems'])}"
+        f"\nintegrity notes: {len(summary.get('problems', []))}"
+        f"\ndates scanned:   {summary.get('scanned', 0)}"
     )
-    if summary["failed"]:
+    if summary.get("failed"):
         print(f"  retry these: {', '.join(summary['failed'][:10])}")
     if code == 2:
         print("today's bhavcopy is not published yet (exit 2); the scheduler will retry")

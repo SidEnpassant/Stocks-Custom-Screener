@@ -87,14 +87,22 @@ def tag(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def history_stats(symbols: list[str] | None = None) -> pd.DataFrame:
-    """Per-ISIN candle count and how many of the last N sessions actually traded."""
+def history_stats(symbols: list[str] | None = None,
+                  as_of: object | None = None) -> pd.DataFrame:
+    """Per-ISIN candle count and how many of the last N sessions actually traded.
+
+    `as_of` truncates each history to that date, so a scan of a past date sees the
+    universe as it was rather than as it is now (spec 6.6, and the no-look-ahead rule
+    of 14.1 applied to the universe itself).
+    """
     from . import store
 
     lookback = int(CFG.universe.no_trade_days_exclude)
     rows = []
     for name in (symbols if symbols is not None else store.all_symbols()):
         history = store.load_raw(name)
+        if as_of is not None and not history.empty:
+            history = history.loc[history["date"] <= as_of]
         if history.empty:
             continue
         recent = history.tail(lookback)

@@ -1,0 +1,65 @@
+"""History: how past matches actually turned out (spec 12, page 4).
+
+This is the live forward-test record. Unlike the Backtest page, nothing here is
+hindsight: every row was a match the scanner showed on the day, measured afterwards.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+import streamlit as st
+
+from dashboard.common import _stamp, header, load_match_history
+from scanner.history import per_setup_record
+from scanner.states import SETUPS, name_of
+
+header("History")
+
+matches = load_match_history(_stamp())
+if matches.empty:
+    st.info("No match history yet. It builds up as evening scans run.")
+    st.stop()
+
+dates = sorted(matches["date"].unique())
+columns = st.columns(4)
+columns[0].metric("Matches recorded", f"{len(matches):,}")
+columns[1].metric("Scan dates", len(dates))
+columns[2].metric("With a 20-day outcome", int(matches["ret_20d"].notna().sum()))
+columns[3].metric("First", str(dates[0]))
+
+if matches["ret_20d"].notna().sum() == 0:
+    st.warning(
+        f"No match is 20 trading days old yet, so the outcome columns are still empty. "
+        f"The record starts filling about a month after the first scan - that wait is "
+        f"the point of a forward test."
+    )
+
+with st.sidebar:
+    st.header("Filters")
+    codes = [c for c in SETUPS if c in set(matches["state_code"])]
+    chosen = st.multiselect("Setup", codes, default=codes,
+                            format_func=lambda c: f"{c} - {name_of(c)}")
+    span = st.date_input("Date range", value=(dates[0], dates[-1]),
+                         min_value=dates[0], max_value=dates[-1])
+
+subset = matches.loc[matches["state_code"].isin(chosen)]
+if isinstance(span, tuple) and len(span) == 2:
+    subset = subset.loc[(subset["date"] >= span[0]) & (subset["date"] <= span[1])]
+
+st.subheader("Record per setup")
+record = per_setup_record(subset)
+st.dataframe(record, width="stretch", hide_index=True)
+st.caption("`measured_20d` is how many of those matches are old enough to judge; "
+           "`decided` counts the ones where +10% or the stop has already happened. "
+           "Read the percentages only once those numbers are large.")
+
+st.subheader("Every recorded match")
+st.dataframe(subset.sort_values("date", ascending=False), width="stretch",
+             hide_index=True)
+st.download_button("Download the match history as CSV",
+                   subset.to_csv(index=False).encode("utf-8"),
+                   file_name="match_history.csv", mime="text/csv")

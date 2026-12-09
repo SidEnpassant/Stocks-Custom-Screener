@@ -1,27 +1,188 @@
-# NSE 3-Supertrend + Ichimoku daily scanner
+# NSE Supertrend + Ichimoku scanner
 
-Scans all NSE EQ stocks after market close each weekday. It sends a shortlist to Telegram. All of it is free.
+Every evening after NSE closes, this scans **every stock listed on NSE** — main board
+and SME — places each into one cell of a 30-cell state map built from your three
+Supertrends and the Ichimoku cloud, and shows the matches on a dashboard on your own
+laptop.
 
-**A stock matches when:**
-- Exactly 2 of the 3 Supertrends, (10,1), (11,2) and (12,3), are green, and price is within 3% of the red one's line. That means the 3rd is close to flipping.
-- Price is within 3% below the top of the Ichimoku cloud, or has broken above it in the last 3 days.
-- Price is above ₹20 and the 20-day average turnover is above ₹1 crore.
+All data comes from NSE's own published files. No Yahoo, no Telegram, no broker account,
+nothing paid.
 
-Matches are ranked by a score. A stock scores higher when it is closer to both triggers, has a volume surge, has Tenkan above Kijun, has a bullish future cloud and has higher volatility (so it moves faster). You can change any of these numbers at the top of `scanner.py`.
+> **Read this before you trade from it.** The backtest in this project found **no
+> out-of-sample edge** over 2023–2026, and the money simulation lost 40% while the Nifty
+> gained 24%. The numbers are on the Backtest and Simulation pages. Treat this as a
+> screener that saves you hours of chart-flipping, and as a forward-test record that is
+> still filling up — not as a system to follow.
 
-## Setup (about 10 minutes)
-1. **Telegram bot:** message @BotFather, send `/newbot`, and copy the token. Send your new bot any message. Then open `https://api.telegram.org/bot<TOKEN>/getUpdates` and copy `chat.id`.
-2. **GitHub:** create a **private** repo and push this folder. Go to Settings → Secrets and variables → Actions and add `TELEGRAM_TOKEN` and `TELEGRAM_CHAT_ID`.
-3. Open the Actions tab, pick "Daily NSE scan" and click **Run workflow** to test it. After that it runs by itself every weekday at about 4:37 pm IST. The full list is saved as `results.csv` under each run's artifacts.
+---
 
-## Run locally
+## First-time setup (about 40 minutes, mostly waiting)
+
+You need Python 3.12 or newer. Open PowerShell in this folder and run these in order.
+
+**1. Create the environment and install what it needs** (~2 minutes)
+
+```powershell
+python -m venv .venv; .venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
-pip install -r requirements.txt
-python scanner.py TCS INFY TATAMOTORS   # a few stocks
-python scanner.py                        # whole NSE (~10 min)
-python test_scanner.py                   # offline self-check
+
+**2. Download three and a half years of history** (~30 minutes, resumable)
+
+```powershell
+.\run_scan.bat --backfill
 ```
 
-Columns: `st_gap_pct` is the % rise needed to turn the 3rd Supertrend green. `cloud_gap_pct` is the % rise needed to clear the cloud (a negative value means it has already broken out). `vol_surge` is today's volume divided by the 20-day average.
+It downloads one file per trading day at one request a second, which is deliberate —
+NSE blocks anything faster. If it stops, run the same command again: it skips everything
+already on disk and carries on.
 
-Yahoo data is free but unofficial. It is sometimes delayed, or missing for a stock. This is a screener, not a buy signal.
+**3. Download the index history** (~15 minutes, needed for the Nifty comparison)
+
+```powershell
+.\run_scan.bat --index-backfill
+```
+
+**4. Open the dashboard**
+
+```powershell
+.\run_dashboard.bat
+```
+
+Then open <http://localhost:8501>.
+
+---
+
+## Daily use
+
+Double-click **`run_dashboard.bat`** and open <http://localhost:8501>.
+
+If the laptop was off for a few days, the dashboard notices and offers to load the
+missing days. You can also press **Refresh data** in the header at any time.
+
+The header turns **red** when the data is older than the last trading day, so you can
+tell at a glance whether you are looking at today.
+
+### The six pages
+
+| Page | What it is for |
+|---|---|
+| **Today** | Every match, with filters and a CSV download. Start here. |
+| **Stock** | One stock: chart with the three Supertrends and the cloud, the state card, the six checks, every stored number, and its own match history. |
+| **Penny and SME** | The same table, pre-filtered, with lot size and what one lot costs. |
+| **History** | How past matches actually turned out. **This is the forward test** and the only number here that is not a backtest. It needs about a month of scans before it says anything. |
+| **Backtest** | The signal study and the 16-cell parameter sweep. |
+| **Simulation** | The same signals with ₹1,00,000, ten slots, real costs and slippage. |
+
+### Reading the Today table
+
+- **ST** — the three Supertrend colours plus how far the red one is, e.g. `G G R 1.8%`
+  means two green and the third 1.8% above the price.
+- **Cloud %** — how far the cloud top is above the close. Negative means price is
+  already above the cloud.
+- **Checks** — how many of the six Ichimoku checks passed. Checks that do not apply to a
+  setup show as `n/a` on the Stock page and count as passed.
+- **Flip age** — candles since the most recent Supertrend flip. `0` means today.
+- **Streak** — how many consecutive scans this stock has been in this state.
+- **Score** — only sorts the list. It never hides anything.
+
+---
+
+## Running the scan automatically
+
+The dashboard's catch-up covers days the laptop was off, so this is optional.
+
+To have Windows run it every weekday evening, open PowerShell **as Administrator** in
+this folder:
+
+```powershell
+schtasks /Create /TN "NSE scan" /TR "'%CD%\run_scan.bat'" /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 19:00 /RL LIMITED /F
+```
+
+Or click through Task Scheduler:
+
+1. **Task Scheduler** → **Create Task**, name it `NSE scan`.
+2. **Triggers** → **New** → Weekly, Mon–Fri, start **19:00**. Tick **Repeat task every**
+   20 minutes **for a duration of** 4 hours — the scan exits quietly with code 2 if
+   NSE has not published yet, and the retry picks it up.
+3. **Actions** → **New** → **Start a program** → browse to `run_scan.bat`, and set
+   **Start in** to this folder.
+4. **Settings** → tick **Run task as soon as possible after a scheduled start is
+   missed**.
+
+A lock file stops the scheduled run and the dashboard's Refresh button from colliding.
+
+---
+
+## Where everything lives
+
+```
+config.toml        every threshold and setting. Change numbers here, never in code.
+scanner/           the engine: download, store, indicators, state map, scan, backtest
+dashboard/         the Streamlit pages
+docs/SOURCES.md    which NSE file every number comes from, verified
+data/              downloads, history, results, backtest output (not in git)
+tests/             293 tests
+BUILD_SPEC.md      the full specification this was built from
+```
+
+Nothing in `data/` is precious: it can all be rebuilt from NSE. The raw downloads are
+kept untouched, so re-parsing never needs the network:
+
+```powershell
+.\run_scan.bat --rebuild-store
+```
+
+---
+
+## Things worth knowing
+
+**Corporate actions.** NSE's `prev_close` is **not** adjusted on an ex-date, so splits
+and bonuses are detected from NSE's corporate-action list and confirmed against the
+price move — 300 actions found, 299 confirmed. Rights issues and demergers are
+**flagged but never adjusted**, because no free NSE file gives the ratio. About 205
+securities carry that caveat and will not line up with TradingView.
+
+**What the scanner refuses to show.** A stock below the liquidity floor (₹1 crore
+20-day turnover on the main board, ₹10 lakh for penny and SME), stretched far above the
+cloud, whipsawing, or locked at the upper circuit is listed under *Rejected* on the
+Today page with its reason — never silently dropped.
+
+**Surveillance.** If NSE's ASM/GSM list fails to download, stocks are flagged
+`SURV:unknown`. That never reads as "clean".
+
+**One setting still unconfirmed.** `plot_offset` (25 vs 26) decides where the cloud
+sits. `docs/phase2_sample_indicators.csv` prints both side by side for 20 stocks —
+compare one against your TradingView chart and set `[ichimoku] plot_offset` to whichever
+matches.
+
+---
+
+## On your phone
+
+`run_dashboard.bat` already listens on your whole network. On the same Wi-Fi, open
+`http://<laptop-ip>:8501` — find the IP with `ipconfig`.
+
+Windows Firewall will ask once; allow it on **private networks only**. If you missed
+the prompt:
+
+```powershell
+New-NetFirewallRule -DisplayName "NSE scanner dashboard" -Direction Inbound -LocalPort 8501 -Protocol TCP -Action Allow -Profile Private
+```
+
+---
+
+## If something looks wrong
+
+| Symptom | What to do |
+|---|---|
+| Header is red | Press **Refresh data**. If NSE has not published yet, wait past 19:00 IST. |
+| "No scan results yet" | Run `.\run_scan.bat` once. |
+| A download fails | Run it again; it resumes. NSE rate-limits and occasionally returns 503. |
+| Numbers look wrong for one stock | Open its Stock page and check the flags for `UNCONFIRMED_ADJ` or `BIG_GAP`. |
+| Everything looks wrong | `.\run_scan.bat --rebuild-store` re-derives the store from the raw files, no network needed. |
+
+Run the tests any time:
+
+```powershell
+.venv\Scripts\python.exe -m pytest -q
+```
