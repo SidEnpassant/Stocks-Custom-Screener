@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta
 
 from . import adjust, sources, store, universe
 from .calendar import TradingCalendar, backfill_start, latest_possible_session, today_ist
-from .config import CFG, LOCK_PATH, RAW_LISTS, ensure_dirs
+from .config import CFG, INDEX_HISTORY_PATH, LOCK_PATH, RAW_LISTS, ensure_dirs
 from .nse_client import NotPublished, NseClient, setup_logging
 
 log = logging.getLogger(__name__)
@@ -195,6 +195,44 @@ def rebuild_store() -> dict:
     return summary
 
 
+def backfill_index() -> dict:
+    """Download the index close file for every stored session, then cache the history.
+
+    One file per date is the only free route: NSE's historical-index API returns 503.
+    Needed by the backtest for the Nifty comparison and the regime split (spec 14.3).
+    """
+    setup_logging()
+    calendar = TradingCalendar.load()
+    days = sorted(calendar.sessions)
+    summary = {"sessions": 0, "no_session": 0, "rows": 0, "failed": [], "problems": []}
+    if not days:
+        log.error("no known sessions; run --backfill first")
+        return summary
+
+    started = time.monotonic()
+    with NseClient() as client:
+        for n, day in enumerate(days, start=1):
+            _progress(n, len(days), day.isoformat(), started)
+            try:
+                client.download(sources.index_close_url(day),
+                                sources.raw_dir(day) / sources.index_name(day))
+                summary["sessions"] += 1
+            except NotPublished:
+                log.info("no index file for %s", day)
+            except Exception as e:
+                log.warning("index file for %s failed: %s", day, e)
+                summary["failed"].append(day.isoformat())
+        sys.stderr.write("\n")
+
+    history = sources.build_index_history(days)
+    if not history.empty:
+        history.to_parquet(INDEX_HISTORY_PATH, index=False)
+        log.info("cached %d index rows (%d indices) to %s",
+                 len(history), history["index"].nunique(), INDEX_HISTORY_PATH.name)
+    summary["rows"] = len(history)
+    return summary
+
+
 def run(*, backfill: bool = False, only: date | None = None, with_delivery: bool | None = None,
         with_index: bool | None = None, refresh_lists: bool = True) -> tuple[int, dict]:
     """Do the whole catch-up. Returns (exit_code, summary)."""
@@ -261,6 +299,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="also download the index close file for each date")
     parser.add_argument("--no-lists", action="store_true",
                         help="skip refreshing the equity/surveillance/holiday files")
+    parser.add_argument("--index-backfill", action="store_true",
+                        help="download the index close file for every stored session and "
+                             "cache data/index_history.parquet (needed by the backtest)")
     parser.add_argument("--rebuild-store", action="store_true",
                         help="re-parse every stored session from the raw files on disk "
                              "(no network); use after a parser or store fix")
@@ -269,7 +310,9 @@ def main(argv: list[str] | None = None) -> int:
     only = date.fromisoformat(args.date) if args.date else None
     try:
         with Lock():
-            if args.rebuild_store:
+            if args.index_backfill:
+                code, summary = 0, backfill_index()
+            elif args.rebuild_store:
                 code, summary = 0, rebuild_store()
             else:
                 code, summary = run(

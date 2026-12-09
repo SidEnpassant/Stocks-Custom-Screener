@@ -287,6 +287,32 @@ def fetch_bhavcopy(client: NseClient, day: date, *,
     return df
 
 
+def index_name(day: date) -> str:
+    return "ind_close_all_" + day.strftime("%d%m%Y") + ".csv"
+
+
+def build_index_history(days: list[date]) -> pd.DataFrame:
+    """Concatenate the per-date index files already on disk into one frame.
+
+    NSE publishes one file per date holding every index, and its historical-index API
+    returns 503, so the only free route is one file per session. Reading 869 CSVs on
+    every backtest run would be wasteful, hence this is cached as a single Parquet.
+    """
+    frames = []
+    for day in days:
+        path = raw_dir(day) / index_name(day)
+        if not path.exists():
+            continue
+        try:
+            frames.append(parse_index_close(path.read_text(encoding="utf-8", errors="replace")))
+        except Exception as e:
+            log.warning("index file for %s unreadable: %s", day, e)
+    if not frames:
+        return pd.DataFrame(columns=["index", "date", "open", "high", "low", "close"])
+    out = pd.concat(frames, ignore_index=True).dropna(subset=["date"])
+    return out.drop_duplicates(subset=["index", "date"]).sort_values(["index", "date"])
+
+
 # -------------------------------------------------------------------------- lists
 
 def parse_equity_list(text: str) -> pd.DataFrame:
