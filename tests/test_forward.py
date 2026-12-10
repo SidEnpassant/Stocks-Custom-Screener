@@ -155,6 +155,7 @@ def test_the_scorecard_counts_only_settled_fillable_picks(temp_forward):
     assert card["pending"] == 2
     assert card["dates"] == 3
     assert card["successes_per_100"] == 100.0
+    assert card["wins_per_100"] == 100.0
     assert card["avg_result_after_costs"] == pytest.approx(19.75)
 
 
@@ -179,3 +180,29 @@ def test_a_date_scanned_long_after_the_fact_is_refused(temp_forward, monkeypatch
     fresh = date(2026, 12, 9)             # yesterday: its outcome is not known yet
     write_results(temp_forward, fresh, [a_pick()])
     assert forward.record(fresh) == 1
+
+
+def test_touching_the_target_is_not_the_same_as_making_money(temp_forward):
+    """No profit-taking exit, so a pick can hit +10% and still exit at a loss."""
+    rows = pd.DataFrame({
+        "signal_date": [date(2026, 11, 2), date(2026, 11, 3)],
+        "isin": ["A", "B"], "symbol": ["A", "B"], "state_code": ["G", "G"],
+        "close_at_signal": [10.0, 10.0], "room_pct": [1.0, 1.0],
+        "score": [70.0, 70.0], "recorded_at": ["2026-11-02T18:00:00"] * 2,
+        "rule": [forward.rule_text()] * 2,
+        "entry_date": pd.to_datetime(["2026-11-03", "2026-11-04"]),
+        "entry_price": [10.0, 10.0],
+        "fillable": pd.Series([True, True], dtype="boolean"),
+        "success_10": pd.Series([True, True], dtype="boolean"),
+        "exit_date": pd.to_datetime(["2026-12-01", "2026-12-02"]),
+        "exit_price": [12.0, 8.0],
+        "result_pct": [20.0, -20.0],
+        "result_pct_after_costs": [19.75, -20.25],
+        "ret_20d": [20.0, -20.0],
+        "resolved": pd.Series([True, True], dtype="boolean"),
+    })
+    rows[forward.FORWARD_COLUMNS].to_parquet(forward.FORWARD_TEST_PATH, index=False)
+
+    card = forward.scorecard()
+    assert card["successes_per_100"] == 100.0      # both touched +10%
+    assert card["wins_per_100"] == 50.0            # only one exited in profit

@@ -46,17 +46,24 @@ else:
     if card["resolved"] >= int(CFG.forward_test.min_resolved) and "successes_per_100" in card:
         rows = [{"": "forward test (live)",
                  "picks": card["resolved"],
-                 "successes per 100": card["successes_per_100"],
+                 "made money per 100": card["wins_per_100"],
+                 "reached +10% first per 100": card["successes_per_100"],
                  "avg result after costs %": card["avg_result_after_costs"]}]
         if expected:
             rows.append({"": "what the study measured",
                          "picks": expected["out_signals"],
-                         "successes per 100": expected["successes_per_100"],
+                         "made money per 100": None,
+                         "reached +10% first per 100": expected["successes_per_100"],
                          "avg result after costs %": expected["avg_result_after_costs"]})
         st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
-        st.caption(f"Best settled pick {card['best']:+.2f}%, worst "
-                   f"{card['worst']:+.2f}%. The study's row is the out-of-sample half "
-                   "of the backtest, which is what this is testing.")
+        st.caption(
+            f"Best settled pick {card['best']:+.2f}%, worst {card['worst']:+.2f}%. "
+            "**The two rates are different questions.** There is no profit-taking "
+            "exit, so a pick can touch +10% and still exit below the entry once the "
+            "slow Supertrend gives way - which is why *made money* is the column to "
+            "read, and why the study's row leaves it blank: the backtest reported "
+            "only the +10% rate. The study's row is the out-of-sample half of the "
+            "backtest, which is what this is testing.")
     else:
         need = int(CFG.forward_test.min_resolved)
         st.warning(

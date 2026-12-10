@@ -265,6 +265,11 @@ def scorecard() -> dict:
     }
     if len(done):
         card["successes_per_100"] = round(100.0 * float(done["success_10"].mean()), 1)
+        # not the same number, and this is the one that answers "how many made money":
+        # the rule has no profit-taking exit, so a pick can touch +10% and still exit
+        # below the entry once the slow Supertrend gives way
+        card["wins_per_100"] = round(
+            100.0 * float((done["result_pct_after_costs"] > 0).mean()), 1)
         card["avg_result_after_costs"] = round(
             float(done["result_pct_after_costs"].mean()), 3)
         card["best"] = round(float(done["result_pct_after_costs"].max()), 2)
