@@ -52,6 +52,17 @@ def test_the_batch_wrappers_exist():
     assert "scanner.daily" in (ROOT / "run_scan.bat").read_text(encoding="utf-8")
 
 
+def test_the_scheduler_script_points_at_the_scan_wrapper():
+    """The scheduled task is what keeps the forward test fed."""
+    text = (ROOT / "tools" / "schedule_scan.ps1").read_text(encoding="utf-8")
+    assert "run_scan.bat" in text
+    assert "Register-ScheduledTask" in text
+    assert "Unregister-ScheduledTask" in text          # -Remove must really undo it
+    # the two defaults that would silently skip runs
+    assert "-AllowStartIfOnBatteries" in text
+    assert "-StartWhenAvailable" in text
+
+
 def test_conviction_rule_needs_the_regime_and_drops_penny_and_sme(monkeypatch):
     """config.toml's [conviction] rule, which the Today page offers by default."""
     from datetime import date

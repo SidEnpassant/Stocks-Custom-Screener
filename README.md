@@ -89,25 +89,44 @@ tell at a glance whether you are looking at today.
 
 ## Running the scan automatically
 
-The dashboard's catch-up covers days the laptop was off, so this is optional.
+**This is already set up on this machine** as the scheduled task *NSE scanner evening
+scan*: every day at 19:00, retrying every 30 minutes for 3 hours. It keeps the forward
+test fed without you remembering to.
 
-To have Windows run it every weekday evening, open PowerShell **as Administrator** in
-this folder:
+To set it up again, move it, or undo it:
 
 ```powershell
-schtasks /Create /TN "NSE scan" /TR "'%CD%\run_scan.bat'" /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 19:00 /RL LIMITED /F
+& .\tools\schedule_scan.ps1
 ```
 
-Or click through Task Scheduler:
+```powershell
+& .\tools\schedule_scan.ps1 -At 19:30
+```
 
-1. **Task Scheduler** → **Create Task**, name it `NSE scan`.
-2. **Triggers** → **New** → Weekly, Mon–Fri, start **19:00**. Tick **Repeat task every**
-   20 minutes **for a duration of** 4 hours — the scan exits quietly with code 2 if
-   NSE has not published yet, and the retry picks it up.
-3. **Actions** → **New** → **Start a program** → browse to `run_scan.bat`, and set
-   **Start in** to this folder.
-4. **Settings** → tick **Run task as soon as possible after a scheduled start is
-   missed**.
+```powershell
+& .\tools\schedule_scan.ps1 -Remove
+```
+
+No administrator rights needed: the task runs as you. The script also turns off the two
+Task Scheduler defaults that would silently put holes in the forward test — skipping
+the run on battery, and dropping a run missed while the laptop was off.
+
+Check on it, or fire one now to test:
+
+```powershell
+Get-ScheduledTaskInfo -TaskName 'NSE scanner evening scan'
+```
+
+```powershell
+Start-ScheduledTask -TaskName 'NSE scanner evening scan'
+```
+
+`LastTaskResult` of `0` is a clean run, `2` means NSE had not published yet and the
+retry will pick it up, and `267009` means it is running right now.
+
+Every day rather than Mon–Fri on purpose: NSE holds the odd Saturday session, and on a
+day with no session the scan exits 2 and changes nothing — so running daily is simpler
+and more correct than guessing which days trade.
 
 A lock file stops the scheduled run and the dashboard's Refresh button from colliding.
 
