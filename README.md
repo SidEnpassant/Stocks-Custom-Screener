@@ -66,7 +66,7 @@ tell at a glance whether you are looking at today.
 
 | Page | What it is for |
 |---|---|
-| **Today** | Every match, with filters and a CSV download. Start here. |
+| **Today** | Every match, with filters and a CSV download. Opens on the **high-conviction** list: the one filter in the study that was positive on both halves of the data. Untick it to see all of them. Start here. |
 | **Stock** | One stock: chart with the three Supertrends and the cloud, the state card, the six checks, every stored number, and its own match history. |
 | **Penny and SME** | The same table, pre-filtered, with lot size and what one lot costs. |
 | **History** | How past matches actually turned out. **This is the forward test** and the only number here that is not a backtest. It needs about a month of scans before it says anything. |

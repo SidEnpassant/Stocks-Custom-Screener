@@ -9,8 +9,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import streamlit as st
 
-from dashboard.common import (_stamp, available_dates, filters, header, load_results,
-                              match_table, show_table,
+from scanner.config import CFG
+
+from dashboard.common import (_stamp, available_dates, conviction_note,
+                              conviction_only, filters, header, load_results,
+                              match_table, nifty_above_cloud, show_table,
                               shown_only, tiles)
 
 header("Today")
@@ -31,12 +34,34 @@ tiles(shown_only(results))
 st.divider()
 
 shown = filters(results, key="today")
-st.caption(f"{len(shown):,} of {len(results):,} securities match these filters. "
-           f"Sorted by group, then score - click any column to re-sort.")
 
-order = {"Main": 0, "Trend running": 1, "Watch": 2, "Warnings": 3}
-shown = shown.assign(_order=shown["group"].map(order).fillna(9)).sort_values(
-    ["_order", "score"], ascending=[True, False])
+label = str(CFG.conviction.label)
+only_conviction = st.checkbox(
+    f"{label.capitalize()} only", value=True, key="today_conviction",
+    help="config.toml's [conviction] rule: the one filter in the study that was "
+         "positive on both halves of the data. Uncheck to see every match.")
+
+if only_conviction:
+    picked = conviction_only(shown, chosen)
+    st.caption(f"{len(picked):,} of {len(shown):,} filtered securities pass the "
+               f"{label} rule: setups {' '.join(str(s) for s in CFG.conviction.setups)}, "
+               f"no {', '.join(str(b) for b in CFG.conviction.exclude_buckets)}, "
+               f"Nifty above its own cloud. Sorted by {CFG.conviction.sort_by} - "
+               "distance below the 1-year high - so the stocks nearest their highs "
+               "come first, which is the ordering the study measured.")
+    st.caption(conviction_note(_stamp()))
+    if picked.empty and nifty_above_cloud(chosen) is not True:
+        st.warning("The Nifty 50 was **not above its own cloud** on this date, so the "
+                   "rule shows nothing. Over 2023-2026 the same signals averaged a "
+                   "loss in that regime - see the Backtest page.")
+    shown = picked
+else:
+    st.caption(f"{len(shown):,} of {len(results):,} securities match these filters. "
+               f"Sorted by group, then score - click any column to re-sort.")
+    order = {"Main": 0, "Trend running": 1, "Watch": 2, "Warnings": 3}
+    shown = shown.assign(_order=shown["group"].map(order).fillna(9)).sort_values(
+        ["_order", "score"], ascending=[True, False])
+
 show_table(match_table(shown), filename=f"matches_{chosen}.csv")
 
 st.divider()

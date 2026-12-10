@@ -95,6 +95,21 @@ cost_round_trip_pct = 0.25    # quick-study approximation; simulation uses costs
 sweep_fresh = [2, 3, 4, 5]
 sweep_near_pct = [2.0, 3.0, 4.0, 5.0]
 
+# The one ruleset that survived the out-of-sample split. Every other cut in the study
+# was positive in-sample and negative out-of-sample; this one stayed positive in both,
+# so it is the filter the Today page offers. See the "Cohorts" table in
+# data/backtest/REPORT.md -- the numbers there, not here, are the evidence.
+# A thin edge, not a promise: the regime clause is doing most of the work, and when the
+# Nifty is below its cloud the same signals averaged a loss.
+[conviction]
+label = "high conviction"
+setups = ["L", "G", "F", "D"]
+require_nifty_above_cloud = true
+exclude_buckets = ["penny", "SME"]
+# ascending: the measured ordering. The 0-100 score did not rank outcomes in either
+# half of the study, so it is not used to sort this view.
+sort_by = "room_pct"
+
 [simulation]
 start_capital_inr = 100_000
 max_open_trades = 10

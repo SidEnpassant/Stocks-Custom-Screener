@@ -745,6 +745,65 @@ def sweep_table(signals: pd.DataFrame, window: Window) -> pd.DataFrame:
         drop=True)
 
 
+def _mean_result(frame: pd.DataFrame) -> float:
+    return round(float(frame["result_pct_after_costs"].mean()), 3) if len(frame) else float("nan")
+
+
+def cohort_table(signals: pd.DataFrame, window: Window) -> pd.DataFrame:
+    """Named filters, each scored in-sample and then out-of-sample.
+
+    Same discipline as the parameter sweep, applied to *which signals to act on*
+    instead of to the indicator settings: a cohort only means something if it held up
+    on the half of the data it was not chosen on. `config.toml`'s [conviction] rule is
+    the last row; the rows above it are its parts, so the report shows which clause is
+    carrying the result and which is decoration.
+    """
+    if signals.empty:
+        return pd.DataFrame()
+    fillable = signals.loc[signals["fillable"]]
+    if fillable.empty:
+        return pd.DataFrame()
+
+    setups = [str(s) for s in CFG.conviction.setups]
+    buckets = [str(b) for b in CFG.conviction.exclude_buckets]
+    has_regime = "regime" in fillable.columns and fillable["regime"].notna().any()
+    has_bucket = "bucket" in fillable.columns
+
+    above = fillable["regime"].eq("above") if has_regime else None
+    right_setup = fillable["setup"].isin(setups)
+    good_bucket = (~fillable["bucket"].isin(buckets) if has_bucket
+                   else pd.Series(True, index=fillable.index))
+
+    cohorts: list[tuple[str, pd.Series]] = [
+        ("every signal", pd.Series(True, index=fillable.index)),
+        (f"setups {' '.join(setups)} only", right_setup),
+    ]
+    if has_bucket:
+        cohorts.append((f"without {', '.join(buckets)}", good_bucket))
+    if above is not None:
+        cohorts.insert(1, ("Nifty above its own cloud", above))
+        cohorts.append((str(CFG.conviction.label), above & right_setup & good_bucket))
+
+    rows = []
+    for name, mask in cohorts:
+        part = fillable.loc[mask]
+        in_sample = part.loc[part["signal_date"] <= window.split]
+        out = part.loc[part["signal_date"] > window.split]
+        beat = (out["ret_20d"] - out["nifty_ret_20d"]).mean() if len(out) else float("nan")
+        rows.append({
+            "cohort": name,
+            "in_signals": len(in_sample),
+            "in_avg_result_after_costs": _mean_result(in_sample),
+            "out_signals": len(out),
+            "out_successes_per_100": _pct(int(out["success_10"].sum()), len(out)),
+            "out_avg_result_after_costs": _mean_result(out),
+            "out_vs_nifty_20d": round(float(beat), 2) if len(out) else float("nan"),
+            "held_up": bool(len(out) and _mean_result(in_sample) > 0
+                            and _mean_result(out) > 0),
+        })
+    return pd.DataFrame(rows)
+
+
 # -------------------------------------------------------------------------- report
 
 def _md_table(frame: pd.DataFrame, max_rows: int = 60) -> str:
@@ -824,7 +883,8 @@ def _headline(row: pd.Series) -> str:
 
 
 def write_report(result: Backtest, summary: pd.DataFrame, sweep: pd.DataFrame,
-                 by_bucket: pd.DataFrame, by_regime: pd.DataFrame) -> "Path":
+                 by_bucket: pd.DataFrame, by_regime: pd.DataFrame,
+                 cohorts: pd.DataFrame | None = None) -> "Path":
     from pathlib import Path
 
     from .config import BACKTEST, ensure_dirs
@@ -874,6 +934,33 @@ def write_report(result: Backtest, summary: pd.DataFrame, sweep: pd.DataFrame,
         lines += ["## By market regime", "",
                   "`above` means the Nifty 50 closed above its own cloud top on the "
                   "signal day.", "", _md_table(by_regime), ""]
+    if cohorts is not None and not cohorts.empty:
+        lines += [
+            "## Which signals were worth acting on", "",
+            "Each row is a filter, scored on the in-sample half and then on the "
+            "out-of-sample half. A row that is positive in-sample and negative "
+            f"out-of-sample is overfitting. The last row is `[conviction]` in "
+            "config.toml; the rows above it are its clauses, so you can see which one "
+            "carries the result.", "",
+            _md_table(cohorts), "",
+        ]
+        held = cohorts.loc[cohorts["held_up"]]
+        if held.empty:
+            lines += ["**No cohort stayed positive in both halves.** On this evidence "
+                      "none of these filters is worth acting on.", ""]
+        else:
+            best = held.iloc[-1]
+            lines += [
+                f"**{best['cohort']}** stayed positive in both halves: "
+                f"{best['in_avg_result_after_costs']:+.2f}% per trade in-sample and "
+                f"{best['out_avg_result_after_costs']:+.2f}% out-of-sample over "
+                f"{int(best['out_signals']):,} out-of-sample signals, "
+                f"{best['out_successes_per_100']:.0f} of 100 reaching the target. "
+                "That is a thin edge on a wide distribution, and it was found by "
+                "looking at this data: it is a reason to shortlist, not a forecast.",
+                "",
+            ]
+
     if not sweep.empty:
         best = sweep.iloc[0]
         lines += [
@@ -934,11 +1021,14 @@ def run_and_report(*, symbols: list[str] | None = None,
     by_regime = (summarise(at_base, by=["regime"]) if result.nifty_available
                  else pd.DataFrame())
     sweep = sweep_table(result.sweep, result.window) if with_sweep else pd.DataFrame()
+    cohorts = cohort_table(at_base, result.window)
 
     BACKTEST.mkdir(parents=True, exist_ok=True)
     at_base.to_parquet(BACKTEST / "signals.parquet", index=False)
     summary.to_parquet(BACKTEST / "summary.parquet", index=False)
     if not sweep.empty:
         sweep.to_parquet(BACKTEST / "sweep.parquet", index=False)
-    path = write_report(result, summary, sweep, by_bucket, by_regime)
+    if not cohorts.empty:
+        cohorts.to_parquet(BACKTEST / "cohorts.parquet", index=False)
+    path = write_report(result, summary, sweep, by_bucket, by_regime, cohorts)
     return result, path

@@ -22,6 +22,16 @@ report = BACKTEST / "REPORT.md"
 if summary.empty:
     st.info("No backtest has been run yet. Use the button at the bottom of this page.")
 else:
+    cohorts = load_backtest(_stamp(), "cohorts")
+    if not cohorts.empty:
+        st.subheader("Which signals were worth acting on")
+        st.dataframe(cohorts, width="stretch", hide_index=True)
+        st.caption("Each row is a filter, scored on the in-sample half and then on the "
+                   "out-of-sample half it was not chosen on. `held_up` is true only "
+                   "when both are positive. The last row is `[conviction]` in "
+                   "config.toml - the rule the Today page offers - and the rows above "
+                   "it are its clauses, so you can see which one carries the result.")
+
     st.subheader("Per setup")
     st.dataframe(summary, width="stretch", hide_index=True)
     st.caption("`avg_result_after_costs` uses the flat "

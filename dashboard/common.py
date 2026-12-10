@@ -185,6 +185,67 @@ def shown_only(results: pd.DataFrame) -> pd.DataFrame:
     return results.loc[~results["group"].isin(["Not shown", "Rejected"])]
 
 
+@st.cache_data(show_spinner=False)
+def nifty_above_cloud(day: str) -> bool | None:
+    """Was the Nifty 50 above its own cloud top on this date?
+
+    The same series the backtest's regime split uses, so the filter on screen and the
+    measured number behind it mean the same thing. None when the index history does
+    not reach the date.
+    """
+    from scanner.backtest import nifty_series
+
+    series = nifty_series()
+    if series.empty:
+        return None
+    wanted = date.fromisoformat(day)
+    upto = series.loc[[d <= wanted for d in series["date"]]]
+    if upto.empty:
+        return None
+    return bool(upto.iloc[-1]["above_cloud"])
+
+
+def conviction_only(shown: pd.DataFrame, day: str) -> pd.DataFrame:
+    """config.toml's [conviction] rule, applied to a results frame.
+
+    Returns the rows in the measured order (sort_by ascending). An empty frame is a
+    real answer, not a failure: when the index is below its cloud the rule says there
+    is nothing here worth acting on.
+    """
+    if shown.empty:
+        return shown
+    rule = CFG.conviction
+    if bool(rule.require_nifty_above_cloud) and nifty_above_cloud(day) is not True:
+        return shown.iloc[0:0]
+    keep = shown["state_code"].isin([str(s) for s in rule.setups])
+    buckets = {str(b).lower() for b in rule.exclude_buckets}
+    if "sme" in buckets:
+        keep &= ~shown["board"].str.lower().eq("sme")
+    if "penny" in buckets:
+        keep &= ~shown["flags"].map(
+            lambda v: "PENNY" in v if isinstance(v, (list, tuple)) else False)
+    out = shown.loc[keep]
+    column = str(rule.sort_by)
+    return out.sort_values(column) if column in out.columns else out
+
+
+def conviction_note(_stamp: float) -> str:
+    """One line quoting what the rule actually measured, from data/backtest."""
+    cohorts = load_backtest(_stamp, "cohorts")
+    label = str(CFG.conviction.label)
+    if cohorts.empty or label not in set(cohorts["cohort"]):
+        return ("No cohort measurement on disk yet - run the backtest from the "
+                "Backtest page to see what this filter was worth.")
+    row = cohorts.loc[cohorts["cohort"] == label].iloc[-1]
+    return (f"Measured: {row['in_avg_result_after_costs']:+.2f}% per trade in-sample, "
+            f"{row['out_avg_result_after_costs']:+.2f}% out-of-sample over "
+            f"{int(row['out_signals']):,} signals, "
+            f"{row['out_successes_per_100']:.0f} of 100 reaching +10% first, "
+            f"{row['out_vs_nifty_20d']:+.2f}% against the Nifty over 20 days. "
+            "The only cohort that stayed positive in both halves - a thin edge found "
+            "by looking at this data, not a forecast.")
+
+
 def st_states(row: pd.Series) -> str:
     """"G G R 1.8%" - the colours, plus how far the red line is (spec 12, page 1)."""
     letters = " ".join("G" if row.get(f"st{n}_green") else "R" for n in (1, 2, 3))

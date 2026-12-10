@@ -45,6 +45,40 @@ def test_the_batch_wrappers_exist():
         text = (ROOT / name).read_text(encoding="utf-8")
         assert ".venv" in text
         assert "%~dp0" in text          # runs from its own folder, wherever it is called
+        # a stray control byte once ate the backslash of dashboard\app.py, and the
+        # terminal printed the result as "dashboardpp.py"
+        assert not [c for c in text if ord(c) < 32 and c not in "\r\n\t"]
+    assert "dashboard\\app.py" in (ROOT / "run_dashboard.bat").read_text(encoding="utf-8")
+    assert "scanner.daily" in (ROOT / "run_scan.bat").read_text(encoding="utf-8")
+
+
+def test_conviction_rule_needs_the_regime_and_drops_penny_and_sme(monkeypatch):
+    """config.toml's [conviction] rule, which the Today page offers by default."""
+    import pandas as pd
+
+    from dashboard import common
+
+    rows = pd.DataFrame([
+        {"symbol": "KEEP", "state_code": "L", "board": "main", "flags": [],
+         "room_pct": 5.0},
+        {"symbol": "TIGHT", "state_code": "G", "board": "main", "flags": [],
+         "room_pct": 1.0},
+        {"symbol": "WRONGSETUP", "state_code": "E", "board": "main", "flags": [],
+         "room_pct": 2.0},
+        {"symbol": "SMEONE", "state_code": "L", "board": "SME", "flags": [],
+         "room_pct": 2.0},
+        {"symbol": "CHEAP", "state_code": "L", "board": "main", "flags": ["PENNY"],
+         "room_pct": 2.0},
+    ])
+    monkeypatch.setattr(common, "nifty_above_cloud", lambda day: True)
+    kept = common.conviction_only(rows, "2026-12-09")
+    assert list(kept["symbol"]) == ["TIGHT", "KEEP"]      # sorted by room_pct ascending
+
+    # below the cloud the rule shows nothing rather than a weaker list
+    monkeypatch.setattr(common, "nifty_above_cloud", lambda day: False)
+    assert common.conviction_only(rows, "2026-12-09").empty
+    monkeypatch.setattr(common, "nifty_above_cloud", lambda day: None)
+    assert common.conviction_only(rows, "2026-12-09").empty
 
 
 def test_latest_json_keeps_the_newest_date(tmp_path, monkeypatch):

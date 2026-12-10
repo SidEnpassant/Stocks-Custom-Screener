@@ -32,7 +32,8 @@ left, right = st.columns(2)
 with left:
     st.subheader("Where to look")
     st.markdown(
-        "- **Today** - every match, with filters and a CSV download.\n"
+        "- **Today** - every match, with filters and a CSV download. It opens on "
+        "the high-conviction list; untick that box to see all of them.\n"
         "- **Stock** - one stock's chart, state and history.\n"
         "- **Penny and SME** - the same table, pre-filtered, with lot sizes.\n"
         "- **History** - how past matches actually turned out, measured through the "

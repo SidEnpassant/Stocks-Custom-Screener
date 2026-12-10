@@ -83,6 +83,11 @@ def speed(atr14_pct: float) -> float:
 
 
 def room(room_pct: float) -> float:
+    # Phase 5 measured the opposite of this: in both halves of the study, *less* room
+    # below the 1-year high went with better forward returns, and the 0-100 score did
+    # not rank outcomes at all (data/backtest/cohorts.parquet). Left as the spec has
+    # it until a study of its own says what the weights should be; the Today page sorts
+    # by room_pct directly rather than by score.
     return _clamp01(min(room_pct, 30.0) / 30.0) if np.isfinite(room_pct) else 0.0
 
 

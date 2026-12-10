@@ -362,3 +362,53 @@ def test_markdown_table_needs_no_tabulate():
     assert "| 1 | 1.5 |" in out
     assert "| 2 | - |" in out        # NaN renders as a dash
     assert backtest._md_table(pd.DataFrame()) == "_no rows_"
+
+
+# ----------------------------------------------------------------- cohort filters
+
+def _cohort_rows(setup, regime, bucket, signal_date, result):
+    """One signal row with only the columns cohort_table reads."""
+    return {"setup": setup, "regime": regime, "bucket": bucket,
+            "signal_date": signal_date, "fillable": True, "success_10": result > 0,
+            "result_pct_after_costs": result, "ret_20d": result,
+            "nifty_ret_20d": 0.0}
+
+
+def test_cohorts_score_each_filter_on_both_halves():
+    window = backtest.Window(start=date(2024, 1, 1), split=date(2025, 12, 31),
+                             end=date(2026, 12, 9))
+    early, late = date(2024, 6, 1), date(2026, 6, 1)
+    rows = []
+    for when in (early, late):
+        # the conviction cohort wins in both halves; everything else loses late
+        rows += [_cohort_rows("L", "above", "small", when, 4.0) for _ in range(5)]
+        rows += [_cohort_rows("A", "below", "penny", when, -6.0 if when is late else 1.0)
+                 for _ in range(5)]
+    table = backtest.cohort_table(pd.DataFrame(rows), window)
+
+    assert list(table["cohort"])[0] == "every signal"
+    assert list(table["cohort"])[-1] == str(backtest.CFG.conviction.label)
+    conviction = table.iloc[-1]
+    assert conviction["in_signals"] == 5 and conviction["out_signals"] == 5
+    assert conviction["in_avg_result_after_costs"] > 0
+    assert conviction["out_avg_result_after_costs"] > 0
+    assert bool(conviction["held_up"]) is True
+    # a cohort that only works in-sample is not allowed to claim it held up
+    everything = table.iloc[0]
+    assert everything["out_avg_result_after_costs"] < 0
+    assert bool(everything["held_up"]) is False
+
+
+def test_cohorts_need_the_out_of_sample_half_to_be_positive_too():
+    window = backtest.Window(start=date(2024, 1, 1), split=date(2025, 12, 31),
+                             end=date(2026, 12, 9))
+    rows = ([_cohort_rows("L", "above", "small", date(2024, 6, 1), 9.0)] * 5
+            + [_cohort_rows("L", "above", "small", date(2026, 6, 1), -9.0)] * 5)
+    table = backtest.cohort_table(pd.DataFrame(rows), window)
+    assert not table["held_up"].any()
+
+
+def test_cohorts_of_nothing_are_empty():
+    window = backtest.Window(start=date(2024, 1, 1), split=date(2025, 1, 1),
+                             end=date(2026, 1, 1))
+    assert backtest.cohort_table(pd.DataFrame(), window).empty
