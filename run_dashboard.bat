@@ -6,4 +6,4 @@ if not exist ".venv\Scripts\python.exe" (
   echo No .venv found. Run: python -m venv .venv ^&^& .venv\Scripts\pip install -r requirements.txt
   exit /b 1
 )
-".venv\Scripts\python.exe" -m streamlit run dashboardpp.py --server.address 0.0.0.0 --server.headless true
+".venv\Scripts\python.exe" -m streamlit run dashboard\app.py --server.address 0.0.0.0 --server.headless true
