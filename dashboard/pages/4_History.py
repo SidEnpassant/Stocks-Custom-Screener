@@ -18,12 +18,74 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import streamlit as st
 
+import pandas as pd
+
 from dashboard.common import _stamp, header, load_match_history
+from scanner import forward
+from scanner.config import CFG
 from scanner.history import per_setup_record
 from scanner.states import SETUPS, name_of
 
 header("History")
 
+# ---------------------------------------------------------------- the forward test
+st.subheader("Forward test")
+card = forward.scorecard()
+if not card["picks"]:
+    st.info("The forward test starts with the next evening scan. Each one appends what "
+            "the high-conviction rule picked, and nothing ever rewrites those rows.")
+else:
+    columns = st.columns(5)
+    columns[0].metric("Picks recorded", f"{card['picks']:,}")
+    columns[1].metric("Settled", f"{card['resolved']:,}")
+    columns[2].metric("Still pending", f"{card['pending']:,}")
+    columns[3].metric("Scan dates", card["dates"])
+    columns[4].metric("Weeks running", f"{card['weeks']:.1f} / {card['weeks_target']}")
+
+    expected = card["expectation"]
+    if card["resolved"] >= int(CFG.forward_test.min_resolved) and "successes_per_100" in card:
+        rows = [{"": "forward test (live)",
+                 "picks": card["resolved"],
+                 "successes per 100": card["successes_per_100"],
+                 "avg result after costs %": card["avg_result_after_costs"]}]
+        if expected:
+            rows.append({"": "what the study measured",
+                         "picks": expected["out_signals"],
+                         "successes per 100": expected["successes_per_100"],
+                         "avg result after costs %": expected["avg_result_after_costs"]})
+        st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
+        st.caption(f"Best settled pick {card['best']:+.2f}%, worst "
+                   f"{card['worst']:+.2f}%. The study's row is the out-of-sample half "
+                   "of the backtest, which is what this is testing.")
+    else:
+        need = int(CFG.forward_test.min_resolved)
+        st.warning(
+            f"**{card['resolved']} of {need} settled picks**, "
+            f"{card['weeks']:.1f} of {card['weeks_target']} weeks. No live rate is "
+            "shown yet, on purpose: a pick counts only once its full 20-session window "
+            "has passed, and a handful of early ones would say nothing. The study "
+            + (f"measured {expected['successes_per_100']:.0f} of 100 reaching +10% "
+               f"first and {expected['avg_result_after_costs']:+.2f}% per trade - "
+               "that is the number this record has to beat or break."
+               if expected else "has no measured row for this rule yet.")
+        )
+    if len(card["rules"]) > 1:
+        st.warning("The rule changed while the test was running, so these rows are not "
+                   "one experiment: " + " / ".join(card["rules"]))
+
+    picks = forward.load()
+    with st.expander(f"Every forward-test pick ({len(picks):,})"):
+        st.dataframe(picks.sort_values(["signal_date", "room_pct"],
+                                       ascending=[False, True]),
+                     width="stretch", hide_index=True)
+        st.download_button("Download the forward test as CSV",
+                           picks.to_csv(index=False).encode("utf-8"),
+                           file_name="forward_test.csv", mime="text/csv")
+
+st.divider()
+
+# ------------------------------------------------------- every match, with hindsight
+st.subheader("Every match ever shown")
 matches = load_match_history(_stamp())
 if matches.empty:
     st.info("No match history yet. It builds up as evening scans run.")

@@ -110,6 +110,18 @@ exclude_buckets = ["penny", "SME"]
 # half of the study, so it is not used to sort this view.
 sort_by = "room_pct"
 
+# The live forward test: each scan appends what [conviction] picked, and nothing ever
+# rewrites a row. Spec 17 phase 6 asks for 4-8 weeks of this before relying on the
+# scanner; 8 is the cautious end of that range.
+[forward_test]
+weeks = 8
+min_resolved = 100            # fewer settled picks than this and the record is noise
+# A date is only admitted to the forward test if it is scanned within this many
+# days of the session. Scanning an old date retrospectively knows how it turned
+# out, so letting those rows in would turn the forward test back into a backtest.
+# 4 covers a long weekend plus a holiday.
+max_lag_days = 4
+
 [simulation]
 start_capital_inr = 100_000
 max_open_trades = 10

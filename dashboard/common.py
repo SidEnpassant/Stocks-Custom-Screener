@@ -15,7 +15,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from scanner import history as history_mod
+from scanner import forward, history as history_mod
 from scanner.calendar import TradingCalendar, latest_possible_session, now_ist
 from scanner.config import BACKTEST, CFG, RESULTS, ROOT
 from scanner.states import SETUPS, group_of, name_of
@@ -187,46 +187,17 @@ def shown_only(results: pd.DataFrame) -> pd.DataFrame:
 
 @st.cache_data(show_spinner=False)
 def nifty_above_cloud(day: str) -> bool | None:
-    """Was the Nifty 50 above its own cloud top on this date?
-
-    The same series the backtest's regime split uses, so the filter on screen and the
-    measured number behind it mean the same thing. None when the index history does
-    not reach the date.
-    """
-    from scanner.backtest import nifty_series
-
-    series = nifty_series()
-    if series.empty:
-        return None
-    wanted = date.fromisoformat(day)
-    upto = series.loc[[d <= wanted for d in series["date"]]]
-    if upto.empty:
-        return None
-    return bool(upto.iloc[-1]["above_cloud"])
+    """Was the Nifty 50 above its own cloud top on this date? Cached for the page."""
+    return forward.above_cloud_on(date.fromisoformat(day))
 
 
 def conviction_only(shown: pd.DataFrame, day: str) -> pd.DataFrame:
-    """config.toml's [conviction] rule, applied to a results frame.
+    """config.toml's [conviction] rule - the same call the evening scan records with.
 
-    Returns the rows in the measured order (sort_by ascending). An empty frame is a
-    real answer, not a failure: when the index is below its cloud the rule says there
-    is nothing here worth acting on.
+    An empty frame is a real answer, not a failure: when the index is below its cloud
+    the rule says there is nothing here worth acting on.
     """
-    if shown.empty:
-        return shown
-    rule = CFG.conviction
-    if bool(rule.require_nifty_above_cloud) and nifty_above_cloud(day) is not True:
-        return shown.iloc[0:0]
-    keep = shown["state_code"].isin([str(s) for s in rule.setups])
-    buckets = {str(b).lower() for b in rule.exclude_buckets}
-    if "sme" in buckets:
-        keep &= ~shown["board"].str.lower().eq("sme")
-    if "penny" in buckets:
-        keep &= ~shown["flags"].map(
-            lambda v: "PENNY" in v if isinstance(v, (list, tuple)) else False)
-    out = shown.loc[keep]
-    column = str(rule.sort_by)
-    return out.sort_values(column) if column in out.columns else out
+    return forward.pick(shown, date.fromisoformat(day))
 
 
 def conviction_note(_stamp: float) -> str:

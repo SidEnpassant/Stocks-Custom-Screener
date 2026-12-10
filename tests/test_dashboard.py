@@ -54,9 +54,11 @@ def test_the_batch_wrappers_exist():
 
 def test_conviction_rule_needs_the_regime_and_drops_penny_and_sme(monkeypatch):
     """config.toml's [conviction] rule, which the Today page offers by default."""
+    from datetime import date
+
     import pandas as pd
 
-    from dashboard import common
+    from scanner import forward
 
     rows = pd.DataFrame([
         {"symbol": "KEEP", "state_code": "L", "board": "main", "flags": [],
@@ -70,15 +72,15 @@ def test_conviction_rule_needs_the_regime_and_drops_penny_and_sme(monkeypatch):
         {"symbol": "CHEAP", "state_code": "L", "board": "main", "flags": ["PENNY"],
          "room_pct": 2.0},
     ])
-    monkeypatch.setattr(common, "nifty_above_cloud", lambda day: True)
-    kept = common.conviction_only(rows, "2026-12-09")
+    monkeypatch.setattr(forward, "above_cloud_on", lambda day: True)
+    kept = forward.pick(rows, date(2026, 12, 9))
     assert list(kept["symbol"]) == ["TIGHT", "KEEP"]      # sorted by room_pct ascending
 
     # below the cloud the rule shows nothing rather than a weaker list
-    monkeypatch.setattr(common, "nifty_above_cloud", lambda day: False)
-    assert common.conviction_only(rows, "2026-12-09").empty
-    monkeypatch.setattr(common, "nifty_above_cloud", lambda day: None)
-    assert common.conviction_only(rows, "2026-12-09").empty
+    monkeypatch.setattr(forward, "above_cloud_on", lambda day: False)
+    assert forward.pick(rows, date(2026, 12, 9)).empty
+    monkeypatch.setattr(forward, "above_cloud_on", lambda day: None)
+    assert forward.pick(rows, date(2026, 12, 9)).empty
 
 
 def test_latest_json_keeps_the_newest_date(tmp_path, monkeypatch):

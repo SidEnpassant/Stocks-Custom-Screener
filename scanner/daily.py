@@ -23,7 +23,7 @@ from datetime import date, datetime, timedelta
 
 import pandas as pd
 
-from . import adjust, sources, store, universe
+from . import adjust, forward, sources, store, universe
 from .calendar import TradingCalendar, backfill_start, latest_possible_session, today_ist
 from .config import CFG, INDEX_HISTORY_PATH, LOCK_PATH, RAW_LISTS, ensure_dirs
 from .nse_client import NotPublished, NseClient, setup_logging
@@ -245,7 +245,7 @@ def scan_dates(days: list[date], *, progress: bool = True) -> dict:
     """
     from . import history, scan, universe
 
-    summary = {"scanned": 0, "dates": [], "failed": []}
+    summary = {"scanned": 0, "dates": [], "failed": [], "recorded": 0, "settled": 0}
     if not days:
         return summary
 
@@ -270,6 +270,7 @@ def scan_dates(days: list[date], *, progress: bool = True) -> dict:
                                    stats=stats, day=day)
             result = scan.scan_date(day, built)
             scan.write_results(result)
+            summary["recorded"] += forward.record(day)
             summary["scanned"] += 1
             summary["dates"].append(day.isoformat())
         except Exception as e:
@@ -280,6 +281,7 @@ def scan_dates(days: list[date], *, progress: bool = True) -> dict:
 
     if summary["scanned"]:
         history.rebuild()
+        summary["settled"] = forward.fill_outcomes()
     return summary
 
 

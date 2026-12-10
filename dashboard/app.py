@@ -36,9 +36,10 @@ with left:
         "the high-conviction list; untick that box to see all of them.\n"
         "- **Stock** - one stock's chart, state and history.\n"
         "- **Penny and SME** - the same table, pre-filtered, with lot sizes.\n"
-        "- **History** - how past matches actually turned out, measured through the "
-        "live scan path. Dates scanned on the evening they happened are a real "
-        "forward test; the ones loaded retrospectively at setup are not.\n"
+        "- **History** - the **forward test** at the top: what the high-conviction "
+        "rule picked each evening, frozen the day it was picked, with outcomes "
+        "filled in as the days pass. Below it, every match ever shown - which "
+        "carries hindsight for the dates loaded retrospectively at setup.\n"
         "- **Backtest** - the signal study and the parameter sweep.\n"
         "- **Simulation** - the same signals with real money and real costs."
     )

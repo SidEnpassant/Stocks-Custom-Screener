@@ -25,6 +25,9 @@ BACKTEST = DATA / "backtest"
 FACTORS_PATH = DATA / "factors.parquet"
 INDEX_HISTORY_PATH = DATA / "index_history.parquet"
 MATCH_HISTORY_PATH = DATA / "match_history.parquet"
+# The live forward test (spec 17, phase 6). The one file here that is appended to
+# and never rebuilt, so it survives a change to config.toml.
+FORWARD_TEST_PATH = DATA / "forward_test.parquet"
 TRADING_DAYS_PATH = RAW_LISTS / "trading_days.json"
 LOCK_PATH = DATA / ".scan.lock"
 

@@ -69,7 +69,7 @@ tell at a glance whether you are looking at today.
 | **Today** | Every match, with filters and a CSV download. Opens on the **high-conviction** list: the one filter in the study that was positive on both halves of the data. Untick it to see all of them. Start here. |
 | **Stock** | One stock: chart with the three Supertrends and the cloud, the state card, the six checks, every stored number, and its own match history. |
 | **Penny and SME** | The same table, pre-filtered, with lot size and what one lot costs. |
-| **History** | How past matches actually turned out. **This is the forward test** and the only number here that is not a backtest. It needs about a month of scans before it says anything. |
+| **History** | Top: the **forward test** - what the high-conviction rule picked each evening, frozen, with outcomes filled in as the days pass. Below it: every match ever shown, which carries hindsight for the dates loaded at setup. |
 | **Backtest** | The signal study and the 16-cell parameter sweep. |
 | **Simulation** | The same signals with ₹1,00,000, ten slots, real costs and slippage. |
 
