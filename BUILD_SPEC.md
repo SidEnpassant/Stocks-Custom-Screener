@@ -150,7 +150,7 @@ Colour matched exactly (all three green) on every candle.
   pytest>=8
   ```
   `tomllib` (standard library) reads the config. No TA library: indicators are hand-written so they match TradingView exactly. No database server: Parquet files plus small CSV/JSON files.
-- **Network:** NSE's sites only (`nseindia.com`, `nsearchives.nseindia.com`, `archives.nseindia.com`). The scan runs on the laptop because NSE often blocks cloud servers.
+- **Network:** NSE's sites only (`nseindia.com`, `nsearchives.nseindia.com`, `archives.nseindia.com`). The scan was written to run on the laptop, on the assumption that NSE blocks cloud servers. **DISPROVEN 2026-12-14:** from a US datacenter IP with no stealth proxying, `EQUITY_L.csv` (200, 2,662 rows), `sec_bhavdata_full` (200, 394 KB), the UDiFF bhavcopy zip, `api/holiday-master` and `api/reportASM` all returned real data. The laptop is no longer required; `docs/DEPLOY.md` runs the scan on a server.
 - **Timezone:** all dates are IST trading dates (`datetime.date`). No timestamps with timezones in stored data.
 
 ---

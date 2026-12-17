@@ -17,7 +17,8 @@ import streamlit as st
 
 from scanner import forward, history as history_mod
 from scanner.calendar import TradingCalendar, latest_possible_session, now_ist
-from scanner.config import BACKTEST, CFG, RESULTS, ROOT
+from scanner.config import BACKTEST, CFG, RESULTS, ROOT, refresh as refresh_config
+from scanner.costs import round_trip_pct
 from scanner.states import SETUPS, group_of, name_of
 
 LATEST = RESULTS / "latest.json"
@@ -108,6 +109,9 @@ def run_catch_up(*, scan: bool = True) -> tuple[int, str]:
 
 def header(title: str) -> dict:
     """The header every page shows (spec 12), and the summary it read."""
+    # the dashboard outlives edits to config.toml; without this it keeps the thresholds
+    # it was started with and an edit looks like it did nothing
+    refresh_config()
     st.set_page_config(page_title=f"NSE scanner - {title}", layout="wide",
                        page_icon="chart_with_upwards_trend")
     summary = load_summary(_stamp())
@@ -215,6 +219,41 @@ def conviction_note(_stamp: float) -> str:
             f"{row['out_vs_nifty_20d']:+.2f}% against the Nifty over 20 days. "
             "The only cohort that stayed positive in both halves - a thin edge found "
             "by looking at this data, not a forecast.")
+
+
+def watchlist(picked: pd.DataFrame) -> pd.DataFrame:
+    """The head of [conviction]'s own ordering, with what [watchlist].capital_inr buys.
+
+    Nothing here re-ranks anything: `picked` arrives sorted by the rule, and this takes
+    the first [watchlist].size rows of it. The three added columns answer the question
+    the ranking cannot - whether an account this size can hold the row at all. `shares`
+    is whole lots an even slot affords, so 0 means the stock is priced out of a slot
+    that small, not that the setup is poor. `cost_pct` is the round trip at that
+    position value; it climbs as the slot shrinks because the DP charge is flat.
+    """
+    size = int(CFG.watchlist.size)
+    out = picked.head(size).copy()
+    if out.empty:
+        return out
+    slot = float(CFG.watchlist.capital_inr) / size
+    lots = out["lot_size"].fillna(1).astype("int64").clip(lower=1)
+    out["shares"] = (slot // (out["close"] * lots)).astype("int64") * lots
+    out["position_inr"] = out["shares"] * out["close"]
+    out["cost_pct"] = [round_trip_pct(v, v) if v > 0 else float("nan")
+                       for v in out["position_inr"]]
+    return out
+
+
+def watchlist_note() -> str:
+    """One line on what spreading the capital over the whole list costs."""
+    size = int(CFG.watchlist.size)
+    capital = float(CFG.watchlist.capital_inr)
+    slot = capital / size
+    return (f"Rs{capital:,.0f} spread evenly over {size} names is Rs{slot:,.0f} each, "
+            f"a {round_trip_pct(slot, slot):.2f}% round trip. One name at the full "
+            f"Rs{capital:,.0f} costs {round_trip_pct(capital, capital):.2f}%. The gap "
+            "is the flat DP charge on each sell; weigh it against the measured edge "
+            "above before deciding how many to hold.")
 
 
 def st_states(row: pd.Series) -> str:
@@ -339,6 +378,10 @@ def show_table(table: pd.DataFrame, *, filename: str) -> None:
             "vol_surge": st.column_config.NumberColumn("Vol x", format="%.2f"),
             "atr14_pct": st.column_config.NumberColumn("ATR %", format="%.2f"),
             "room_pct": st.column_config.NumberColumn("Room %", format="%.1f"),
+            # only on the watchlist table; Streamlit ignores config for absent columns
+            "shares": st.column_config.NumberColumn("Shares", format="%d"),
+            "position_inr": st.column_config.NumberColumn("Position", format="%.0f"),
+            "cost_pct": st.column_config.NumberColumn("Cost %", format="%.2f"),
         },
     )
     st.download_button("Download this table as CSV",

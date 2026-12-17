@@ -1,0 +1,24 @@
+# The evening scan, run once by nse-scan.timer.
+# Written for an Ubuntu image (user `ubuntu`). On an Oracle Linux image the
+# default user is `opc`: see docs/DEPLOY.md for the one-line fix.
+[Unit]
+Description=NSE scanner evening scan
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=/home/ubuntu/nse-scanner
+ExecStart=/home/ubuntu/nse-scanner/deploy/run_scan.sh
+
+# The Windows task allowed an hour; so does this.
+RuntimeMaxSec=3600
+
+# Exit 2 is "NSE has not published yet", which is not a failure worth an alert.
+SuccessExitStatus=0 2
+
+# The scan only ever writes inside the project directory.
+PrivateTmp=true
+ProtectSystem=full
+NoNewPrivileges=true

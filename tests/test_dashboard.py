@@ -118,3 +118,131 @@ def test_latest_json_keeps_the_newest_date(tmp_path, monkeypatch):
     # a newer one does
     scan.write_results(scan.ScanResult(date=date(2026, 12, 10), results=empty))
     assert json.loads((tmp_path / "latest.json").read_text())["data_date"] == "2026-12-10"
+
+
+def test_the_linux_deploy_files_would_actually_run():
+    """docs/DEPLOY.md installs these on a server, where a CRLF is fatal.
+
+    A shell script with CRLF line endings fails as `bad interpreter: ...bash^M`,
+    and the systemd units must point at the script's real path. .gitattributes
+    keeps git from reintroducing CRLF on a Windows checkout.
+    """
+    deploy = ROOT / "deploy"
+    script = deploy / "run_scan.sh"
+    units = [deploy / n for n in ("nse-scan.service", "nse-scan.timer",
+                                  "nse-dashboard.service")]
+
+    for path in [script, *units]:
+        raw = path.read_bytes()
+        assert b"\r\n" not in raw, f"{path.name} has CRLF; it will not run on Linux"
+
+    text = script.read_text(encoding="utf-8")
+    assert text.startswith("#!"), "run_scan.sh needs a shebang"
+    assert "scanner.daily" in text
+    assert ".venv/bin/python" in text                  # not Scripts/, not bare python
+
+    service = (deploy / "nse-scan.service").read_text(encoding="utf-8")
+    assert "deploy/run_scan.sh" in service             # the unit finds the script
+    assert "SuccessExitStatus=0 2" in service          # exit 2 is "NSE not published"
+
+    timer = (deploy / "nse-scan.timer").read_text(encoding="utf-8")
+    assert "19:00:00" in timer                         # same hour as the Windows task
+    assert "Persistent=true" in timer                  # a missed run still happens
+    assert "WantedBy=timers.target" in timer           # or `enable` does nothing
+
+    # Streamlit has no login of its own: it must not be reachable from outside.
+    dash = (deploy / "nse-dashboard.service").read_text(encoding="utf-8")
+    assert "--server.address 127.0.0.1" in dash
+    directives = [ln for ln in dash.splitlines() if not ln.lstrip().startswith("#")]
+    assert "0.0.0.0" not in "\n".join(directives)   # the comment may mention it
+
+    attrs = (ROOT / ".gitattributes").read_text(encoding="utf-8")
+    for pattern in ("*.sh", "*.service", "*.timer"):
+        assert f"{pattern}" in attrs and "eol=lf" in attrs
+
+
+def test_the_lock_file_pins_what_the_server_installs():
+    """requirements.txt has no upper bounds; the server must not drift off it."""
+    lock = (ROOT / "requirements.lock.txt").read_text(encoding="utf-8")
+    pinned = dict(line.split("==", 1) for line in lock.splitlines()
+                  if "==" in line and not line.startswith("#"))
+    for package in ("pandas", "numpy", "pyarrow", "streamlit", "plotly", "requests"):
+        assert package in pinned, f"{package} is not pinned in requirements.lock.txt"
+
+
+def test_the_watchlist_says_what_the_capital_can_actually_hold():
+    """The top-N cut plus its affordability columns (config.toml [watchlist]).
+
+    The point of the three added columns is the small-account arithmetic, so that is
+    what is checked: whole lots only, zero when the close is above one slot, and a
+    round trip that matches the cost model at the position actually taken.
+    """
+    import pandas as pd
+
+    from dashboard.common import watchlist
+    from scanner.config import CFG
+    from scanner.costs import round_trip_pct
+
+    size = int(CFG.watchlist.size)
+    slot = float(CFG.watchlist.capital_inr) / size
+    picked = pd.DataFrame({
+        "symbol": [f"S{i}" for i in range(size + 5)],
+        # cheap, exactly one slot, priced out, then a lot of 10 -- the rest filler
+        "close": [10.0, slot, slot * 2, slot / 50] + [50.0] * (size + 1),
+        "lot_size": [1, 1, 1, 10] + [1] * (size + 1),
+    })
+
+    top = watchlist(picked)
+    assert len(top) == size, "the view must cut to [watchlist].size"
+    assert list(top["symbol"]) == list(picked["symbol"][:size]), "order must not change"
+
+    rows = top.set_index("symbol")
+    assert rows.loc["S0", "shares"] == int(slot // 10.0)
+    assert rows.loc["S1", "shares"] == 1                  # exactly one slot buys one
+    assert rows.loc["S2", "shares"] == 0                  # priced out of a slot
+    assert rows.loc["S2", "position_inr"] == 0.0
+    assert pd.isna(rows.loc["S2", "cost_pct"])            # no trade, no cost
+    assert rows.loc["S3", "shares"] % 10 == 0, "must buy whole lots"
+    assert rows.loc["S3", "position_inr"] <= slot
+
+    for symbol in ("S0", "S1", "S3"):
+        value = float(rows.loc[symbol, "position_inr"])
+        assert rows.loc[symbol, "cost_pct"] == pytest.approx(
+            round_trip_pct(value, value))
+
+    # The reason the view exists: splitting small costs more than holding one name.
+    whole = round_trip_pct(float(CFG.watchlist.capital_inr),
+                           float(CFG.watchlist.capital_inr))
+    assert round_trip_pct(slot, slot) > whole
+
+    assert watchlist(picked.iloc[0:0]).empty
+
+
+def test_a_running_dashboard_picks_up_an_edit_to_config_toml(tmp_path):
+    """header() calls config.refresh(), so a page never serves stale thresholds.
+
+    Lives here because the dashboard is the only long-running process in the project
+    and so the only one this matters to: the scan reads config.toml fresh each run.
+    The real failure it prevents is a page raising "config.toml has no ..." against a
+    file that plainly has it, because the process started before the table was added.
+    """
+    from scanner import config as config_mod
+
+    original = config_mod.CONFIG_PATH.read_text(encoding="utf-8")
+    before = int(config_mod.CFG.watchlist.size)   # whatever config.toml says today
+    block = f"[watchlist]\nsize = {before}"
+    assert original.count(block) == 1, "the test edits this block; it moved"
+
+    edited = tmp_path / "config.toml"
+    edited.write_text(original.replace(block, f"[watchlist]\nsize = {before + 1}"),
+                      encoding="utf-8")
+    try:
+        same = config_mod.refresh(edited)
+        assert same is config_mod.CFG, "callers hold this object; it must not be swapped"
+        assert int(config_mod.CFG.watchlist.size) == before + 1, "edit not picked up"
+    finally:
+        config_mod._MTIME = 0.0          # force the restore even on an equal mtime
+        config_mod.refresh(config_mod.CONFIG_PATH)
+
+    assert int(config_mod.CFG.watchlist.size) == before
+    assert config_mod.CONFIG_PATH.read_text(encoding="utf-8") == original

@@ -1,0 +1,33 @@
+# Fires the evening scan from 19:00, then every 30 minutes until 22:00.
+#
+# The Windows task retried every 30 minutes for 3 hours after a failure. systemd
+# has no direct equivalent, but it does not need one: the scan is idempotent (a
+# second run on an already-scanned date reports "0 date(s) to try"), so simply
+# firing it repeatedly gives the same behaviour with no retry logic.
+#
+# Every day, not Mon..Fri: NSE occasionally trades a Saturday (Muhurat), and
+# scanner/calendar.py already knows which days are sessions. A fire on a closed
+# day costs one no-op.
+#
+# These are wall-clock times. docs/DEPLOY.md sets the server to Asia/Kolkata.
+[Unit]
+Description=Run the NSE scanner evening scan
+
+[Timer]
+OnCalendar=*-*-* 19:00:00
+OnCalendar=*-*-* 19:30:00
+OnCalendar=*-*-* 20:00:00
+OnCalendar=*-*-* 20:30:00
+OnCalendar=*-*-* 21:00:00
+OnCalendar=*-*-* 21:30:00
+OnCalendar=*-*-* 22:00:00
+
+# If the box was off at 19:00, run once as soon as it is back (the Windows
+# task's -StartWhenAvailable).
+Persistent=true
+
+# Stop seven timers firing at the same second as everything else on the box.
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

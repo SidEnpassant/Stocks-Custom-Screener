@@ -62,6 +62,10 @@ missing days. You can also press **Refresh data** in the header at any time.
 The header turns **red** when the data is older than the last trading day, so you can
 tell at a glance whether you are looking at today.
 
+For the routine itself - what to read in what order, and what the measured
+numbers mean before acting on any of it - see
+[docs/USING_THE_DASHBOARD.md](docs/USING_THE_DASHBOARD.md).
+
 ### The six pages
 
 | Page | What it is for |
@@ -130,6 +134,16 @@ and more correct than guessing which days trade.
 
 A lock file stops the scheduled run and the dashboard's Refresh button from colliding.
 
+### Or run it on a server instead of this laptop
+
+**[docs/DEPLOY.md](docs/DEPLOY.md)** moves the whole thing to an always-on server on
+Oracle Cloud's Always Free tier — no cost, no laptop, dashboard reachable from
+anywhere. `deploy/` holds the Linux equivalents of the two `.bat` files and the
+scheduled task: a shell script, a systemd service and a timer.
+
+The spec assumed this was impossible because NSE blocks cloud servers. Measured on
+2026-12-14, that is no longer true — see the note in BUILD_SPEC section 5.
+
 ---
 
 ## Where everything lives
@@ -187,6 +201,9 @@ the prompt:
 ```powershell
 New-NetFirewallRule -DisplayName "NSE scanner dashboard" -Direction Inbound -LocalPort 8501 -Protocol TCP -Action Allow -Profile Private
 ```
+
+That only works on the same Wi-Fi, and only while the laptop is awake. To reach it
+from anywhere, put it on a server — [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ---
 

@@ -1,0 +1,27 @@
+# The Streamlit dashboard, always on.
+#
+# Bound to 127.0.0.1 on purpose. Streamlit has no login of its own, so anything
+# it can reach, the whole internet can reach. docs/DEPLOY.md puts a Cloudflare
+# Tunnel in front of it, which supplies the login and the HTTPS.
+# Do not change this to 0.0.0.0 unless something else is doing the auth.
+[Unit]
+Description=NSE scanner dashboard
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/nse-scanner
+ExecStart=/home/ubuntu/nse-scanner/.venv/bin/python -m streamlit run dashboard/app.py \
+    --server.address 127.0.0.1 \
+    --server.port 8501 \
+    --server.headless true \
+    --browser.gatherUsageStats false
+Restart=always
+RestartSec=10
+
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

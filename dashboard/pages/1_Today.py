@@ -14,7 +14,7 @@ from scanner.config import CFG
 from dashboard.common import (_stamp, available_dates, conviction_note,
                               conviction_only, filters, header, load_results,
                               match_table, nifty_above_cloud, show_table,
-                              shown_only, tiles)
+                              shown_only, tiles, watchlist, watchlist_note)
 
 header("Today")
 
@@ -54,6 +54,27 @@ if only_conviction:
         st.warning("The Nifty 50 was **not above its own cloud** on this date, so the "
                    "rule shows nothing. Over 2023-2026 the same signals averaged a "
                    "loss in that regime - see the Backtest page.")
+
+    top = watchlist(picked)
+    if not top.empty:
+        st.subheader(f"Top {int(CFG.watchlist.size)}")
+        st.caption("The head of the same list, in the same order - not a second "
+                   "opinion, and not advice. " + watchlist_note())
+        priced_out = int((top["shares"] == 0).sum())
+        if priced_out:
+            st.caption(f"{priced_out} of {len(top)} close above one slot, so an even "
+                       "split buys no shares at all. Holding those means fewer, larger "
+                       "positions - which is also the cheaper side of the cost table.")
+        table = match_table(top).assign(
+            shares=top["shares"].to_numpy(),
+            position_inr=top["position_inr"].to_numpy(),
+            cost_pct=top["cost_pct"].to_numpy())
+        # the affordability columns are the point of this table, so they go up front
+        front = ["symbol", "close", "shares", "position_inr", "cost_pct"]
+        table = table[front + [c for c in table.columns if c not in front]]
+        show_table(table, filename=f"watchlist_{chosen}.csv")
+        st.divider()
+
     shown = picked
 else:
     st.caption(f"{len(shown):,} of {len(results):,} securities match these filters. "

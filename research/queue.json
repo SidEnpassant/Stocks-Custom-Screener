@@ -11,20 +11,22 @@
    "report_path": "research/reports/2026-12-09/DMART.md"
   },
   {
-   "symbol": "POONAWALLA",
-   "isin": "INE511C01022",
-   "requested_at": "2026-12-10T00:21:16+05:30",
-   "scan_date": "2026-12-09",
-   "state_code": "G",
-   "status": "pending"
+   "symbol": "PRIMESECU",
+   "isin": "INE032B01021",
+   "requested_at": "2026-12-15T10:50:36+05:30",
+   "scan_date": "2026-12-14",
+   "state_code": "F",
+   "status": "done",
+   "report_path": "research/reports/2026-12-14/PRIMESECU.md"
   },
   {
-   "symbol": "FORTIS",
-   "isin": "INE061F01013",
-   "requested_at": "2026-12-10T00:21:16+05:30",
-   "scan_date": "2026-12-09",
-   "state_code": "G",
-   "status": "pending"
+   "symbol": "ARTEMISMED",
+   "isin": "INE025R01021",
+   "requested_at": "2026-12-15T10:52:00+05:30",
+   "scan_date": "2026-12-14",
+   "state_code": "F",
+   "status": "done",
+   "report_path": "research/reports/2026-12-14/ARTEMISMED.md"
   }
  ]
 }

@@ -18,11 +18,18 @@ from tests.conftest import make_history
 @pytest.fixture
 def temp_forward(tmp_path, monkeypatch):
     """Point the record and the results folder at a temp directory."""
+    from scanner import calendar as calendar_mod
+
     results = tmp_path / "results"
     results.mkdir()
     monkeypatch.setattr(forward, "FORWARD_TEST_PATH", tmp_path / "forward_test.parquet")
     monkeypatch.setattr(forward, "RESULTS", results)
     monkeypatch.setattr(forward, "above_cloud_on", lambda day: True)
+    # record() refuses a date scanned more than max_lag_days ago, counted in calendar
+    # days. Without pinning "today", these tests pass while they are young and start
+    # failing once the wall clock moves past the hardcoded 2026-12-09 -- and worse,
+    # the below-the-cloud test would pass for the wrong reason in between.
+    monkeypatch.setattr(calendar_mod, "today_ist", lambda: date(2026, 12, 10))
     return results
 
 

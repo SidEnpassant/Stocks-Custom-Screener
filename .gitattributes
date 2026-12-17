@@ -1,0 +1,12 @@
+# This repo is developed on Windows (core.autocrlf=true) and deployed to Linux.
+# Without these, git hands the server CRLF files and bash fails with the
+# unhelpful "bad interpreter: /usr/bin/env bash^M". Scoped to launcher and unit
+# files on purpose, so adding this does not renormalise the whole tree.
+*.sh      text eol=lf
+*.service text eol=lf
+*.timer   text eol=lf
+
+# And the reverse: cmd.exe wants CRLF. run_dashboard.bat has been broken by a
+# stray byte once already (commit 2dd3516).
+*.bat     text eol=crlf
+*.ps1     text eol=crlf

@@ -110,6 +110,15 @@ exclude_buckets = ["penny", "SME"]
 # half of the study, so it is not used to sort this view.
 sort_by = "room_pct"
 
+# The daily top-N cut of [conviction], shown on the Today page. Not a second opinion:
+# same rule, same ordering, just the head of it, with what the account can actually buy.
+# capital_inr drives the affordability columns only -- nothing trades on it. Splitting a
+# small account widely is what kills it: the DP charge is a flat 15.34 per sell, so at
+# 30,000 across 20 names a round trip costs more than this rule's measured edge.
+[watchlist]
+size = 20
+capital_inr = 30_000
+
 # The live forward test: each scan appends what [conviction] picked, and nothing ever
 # rewrites a row. Spec 17 phase 6 asks for 4-8 weeks of this before relying on the
 # scanner; 8 is the cautious end of that range.

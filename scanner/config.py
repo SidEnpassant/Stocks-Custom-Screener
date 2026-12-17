@@ -83,9 +83,34 @@ def load(path: Path = CONFIG_PATH) -> Section:
         return Section("config", tomllib.load(fh))
 
 
+def refresh(path: Path = CONFIG_PATH) -> Section:
+    """Re-read config.toml into the existing CFG when the file has changed.
+
+    A long-running process (the dashboard) otherwise keeps the config it started with,
+    so an edit to config.toml looks like it did nothing -- or, when the edit adds a
+    table that new code reads, raises "config.toml has no ..." against a file that
+    plainly has it.
+
+    The data is swapped inside the existing object rather than returning a new one:
+    every module binds the same CFG (`from scanner.config import CFG`), so rebinding
+    here would update this module's name and nothing else.
+
+    A config.toml that no longer parses raises, which is the loud answer an unreadable
+    config deserves; the page shows the TOML error and a re-run recovers.
+    """
+    global _MTIME
+    mtime = path.stat().st_mtime
+    if mtime != _MTIME:
+        object.__setattr__(CFG, "_data", load(path)._data)
+        _MTIME = mtime
+    return CFG
+
+
 def ensure_dirs() -> None:
     for d in (DATA, RAW, RAW_BHAVCOPY, RAW_LISTS, HISTORY, RESULTS, LOGS, BACKTEST):
         d.mkdir(parents=True, exist_ok=True)
 
 
 CFG = load()
+#: mtime of the file CFG was read from, so refresh() can tell when it changed
+_MTIME = CONFIG_PATH.stat().st_mtime
