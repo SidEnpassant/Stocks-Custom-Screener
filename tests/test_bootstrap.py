@@ -137,6 +137,9 @@ def test_the_intraday_workflow_covers_a_session_despite_the_six_hour_cap():
     text = (WORKFLOWS / "intraday.yml").read_text(encoding="utf-8")
     assert "needs: morning" in text, "the afternoon must follow the morning"
     assert text.count("--minutes") == 2, "both halves must stop on their own"
+    # dispatching with minutes=1 is how the record->store path gets smoke-tested
+    # without sitting through a 200-minute half
+    assert "inputs.minutes || 200" in text, "a scheduled run has no input; it must default"
     assert "1-5" in text, "weekends are not trading days"
     # 09:15 IST is 03:45 UTC; the cron must be before the open, in UTC
     assert "cron: '40 3 * * 1-5'" in text
