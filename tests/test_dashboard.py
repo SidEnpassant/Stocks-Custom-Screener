@@ -23,6 +23,7 @@ PAGES = [
     "dashboard/pages/4_History.py",
     "dashboard/pages/5_Backtest.py",
     "dashboard/pages/6_Simulation.py",
+    "dashboard/pages/7_Intraday.py",
 ]
 
 
@@ -34,10 +35,12 @@ def test_the_page_renders(page):
 
 
 def test_every_spec_page_exists():
-    """Spec 12 names six pages; all six must be present and numbered."""
+    """Spec 12 names six pages, plus the intraday page from section 21."""
     found = sorted(p.name for p in (ROOT / "dashboard" / "pages").glob("*.py"))
     assert found == ["1_Today.py", "2_Stock.py", "3_Penny_and_SME.py", "4_History.py",
-                     "5_Backtest.py", "6_Simulation.py"]
+                     "5_Backtest.py", "6_Simulation.py",
+                     # section 21, added after the spec's original six
+                     "7_Intraday.py"]
 
 
 def test_the_batch_wrappers_exist():
@@ -130,7 +133,7 @@ def test_the_linux_deploy_files_would_actually_run():
     deploy = ROOT / "deploy"
     script = deploy / "run_scan.sh"
     units = [deploy / n for n in ("nse-scan.service", "nse-scan.timer",
-                                  "nse-dashboard.service")]
+                                  "nse-dashboard.service", "nse-intraday.service")]
 
     for path in [script, *units]:
         raw = path.read_bytes()
@@ -155,6 +158,19 @@ def test_the_linux_deploy_files_would_actually_run():
     assert "--server.address 127.0.0.1" in dash
     directives = [ln for ln in dash.splitlines() if not ln.lstrip().startswith("#")]
     assert "0.0.0.0" not in "\n".join(directives)   # the comment may mention it
+
+    # the recorder runs itself on a clock, so it must be a plain long-running
+    # service -- a timer pair here could be left half-enabled
+    rec = (deploy / "nse-intraday.service").read_text(encoding="utf-8")
+    assert "scanner.intraday" in rec
+    assert ".venv/bin/python" in rec
+    assert "Restart=always" in rec
+    assert not (deploy / "nse-intraday.timer").exists(), \
+        "the recorder is clock-aware in Python; a timer would duplicate that"
+
+    # pruning has to be wired to something, or keep_days never takes effect
+    assert "scanner.intraday --prune" in text
+    assert "exit $status" in text, "housekeeping must not mask the scan's exit code"
 
     attrs = (ROOT / ".gitattributes").read_text(encoding="utf-8")
     for pattern in ("*.sh", "*.service", "*.timer"):

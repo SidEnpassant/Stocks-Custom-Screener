@@ -1,0 +1,66 @@
+name: Evening scan
+
+# 19:00 IST is 13:30 UTC. GitHub runs scheduled workflows late under load -- often by
+# minutes, sometimes much more -- so this fires repeatedly rather than once, exactly as
+# the Windows task and the systemd timer do. The scan is idempotent: a second run on an
+# already-scanned date reports "0 date(s) to try" and exits.
+on:
+  schedule:
+    - cron: '35 13 * * *'      # 19:05 IST
+    - cron: '35 14 * * *'      # 20:05 IST
+    - cron: '35 15 * * *'      # 21:05 IST
+    - cron: '35 16 * * *'      # 22:05 IST
+  workflow_dispatch:
+
+# Never let two scans write the data release at once.
+concurrency:
+  group: scanner-data
+  cancel-in-progress: false
+
+permissions:
+  contents: write              # to replace the release asset
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+          cache: pip
+
+      - run: pip install -r requirements.lock.txt
+
+      - name: Fetch the stored data
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.github/workflows/data.sh pull core
+
+      - name: Scan
+        id: scan
+        run: |
+          set +e
+          python -m scanner.daily
+          status=$?
+          set -e
+          # 2 is "NSE has not published yet" -- a later cron picks it up.
+          if [ $status -eq 2 ]; then
+            echo "NSE has not published today's file yet; a later run will get it."
+            echo "published=no" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "published=yes" >> "$GITHUB_OUTPUT"
+          exit $status
+
+      - name: Drop expired intraday tick files
+        if: steps.scan.outputs.published == 'yes'
+        run: python -m scanner.intraday --prune || true
+
+      - name: Store the data
+        if: steps.scan.outputs.published == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.github/workflows/data.sh push core

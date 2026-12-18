@@ -22,6 +22,7 @@ HISTORY = DATA / "history"
 RESULTS = DATA / "results"
 LOGS = DATA / "logs"
 BACKTEST = DATA / "backtest"
+INTRADAY = DATA / "intraday"      # recorded live snapshots, one file a day
 FACTORS_PATH = DATA / "factors.parquet"
 INDEX_HISTORY_PATH = DATA / "index_history.parquet"
 MATCH_HISTORY_PATH = DATA / "match_history.parquet"
@@ -107,7 +108,8 @@ def refresh(path: Path = CONFIG_PATH) -> Section:
 
 
 def ensure_dirs() -> None:
-    for d in (DATA, RAW, RAW_BHAVCOPY, RAW_LISTS, HISTORY, RESULTS, LOGS, BACKTEST):
+    for d in (DATA, RAW, RAW_BHAVCOPY, RAW_LISTS, HISTORY, RESULTS, LOGS, BACKTEST,
+              INTRADAY):
         d.mkdir(parents=True, exist_ok=True)
 
 

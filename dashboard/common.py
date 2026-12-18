@@ -18,6 +18,7 @@ import streamlit as st
 from scanner import forward, history as history_mod
 from scanner.calendar import TradingCalendar, latest_possible_session, now_ist
 from scanner.config import BACKTEST, CFG, RESULTS, ROOT, refresh as refresh_config
+from scanner import bootstrap
 from scanner.costs import round_trip_pct
 from scanner.states import SETUPS, group_of, name_of
 
@@ -107,11 +108,23 @@ def run_catch_up(*, scan: bool = True) -> tuple[int, str]:
     return finished.returncode, (finished.stdout or "") + (finished.stderr or "")
 
 
+@st.cache_resource(show_spinner="Fetching the published data...")
+def _bootstrap_data() -> list[str]:
+    """On a fresh container with no data, fetch what the workflows published.
+
+    cache_resource, not cache_data: this runs once per process, not once per rerun,
+    and it returns nothing worth memoising. On a laptop it is a directory check and
+    returns immediately -- see scanner/bootstrap.py for why it exists at all.
+    """
+    return bootstrap.fetch()
+
+
 def header(title: str) -> dict:
     """The header every page shows (spec 12), and the summary it read."""
     # the dashboard outlives edits to config.toml; without this it keeps the thresholds
     # it was started with and an edit looks like it did nothing
     refresh_config()
+    _bootstrap_data()
     st.set_page_config(page_title=f"NSE scanner - {title}", layout="wide",
                        page_icon="chart_with_upwards_trend")
     summary = load_summary(_stamp())
@@ -382,6 +395,15 @@ def show_table(table: pd.DataFrame, *, filename: str) -> None:
             "shares": st.column_config.NumberColumn("Shares", format="%d"),
             "position_inr": st.column_config.NumberColumn("Position", format="%.0f"),
             "cost_pct": st.column_config.NumberColumn("Cost %", format="%.2f"),
+            # only on the intraday table
+            "timeframe": st.column_config.TextColumn("TF", width="small"),
+            "atr_pct": st.column_config.NumberColumn("ATR %", format="%.2f"),
+            "red_line_gap_pct": st.column_config.NumberColumn("Red gap %", format="%.2f"),
+            "checks_na": st.column_config.NumberColumn("n/a", format="%d"),
+            "bars": st.column_config.NumberColumn("Bars", format="%d"),
+            "cloud": st.column_config.CheckboxColumn("Cloud", disabled=True),
+            "row_code": st.column_config.TextColumn("ST row", width="small"),
+            "green_count": st.column_config.NumberColumn("Green", format="%d"),
         },
     )
     st.download_button("Download this table as CSV",

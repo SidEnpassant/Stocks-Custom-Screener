@@ -11,4 +11,16 @@ if [ ! -x .venv/bin/python ]; then
   exit 1
 fi
 
-exec .venv/bin/python -m scanner.daily "$@"
+# The scan's own exit code is what the timer reads, so it is captured and
+# re-raised: 2 ("not published yet") must survive the housekeeping below.
+set +e
+.venv/bin/python -m scanner.daily "$@"
+status=$?
+set -e
+
+# Drop intraday tick files past [intraday].keep_days. Nothing else calls this,
+# and the recorder is a long-running process that should not be doing cleanup.
+# Never allowed to change the scan's verdict.
+.venv/bin/python -m scanner.intraday --prune || true
+
+exit $status

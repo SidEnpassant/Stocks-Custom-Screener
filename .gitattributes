@@ -5,6 +5,8 @@
 *.sh      text eol=lf
 *.service text eol=lf
 *.timer   text eol=lf
+# GitHub Actions workflows run on Linux runners.
+*.yml     text eol=lf
 
 # And the reverse: cmd.exe wants CRLF. run_dashboard.bat has been broken by a
 # stray byte once already (commit 2dd3516).

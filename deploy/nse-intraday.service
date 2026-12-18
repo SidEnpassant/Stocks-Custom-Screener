@@ -1,0 +1,35 @@
+# The intraday recorder (BUILD_SPEC section 21), always on.
+#
+# No timer, on purpose. scanner.intraday's own loop checks the clock each cycle
+# and records only inside the session, so a single long-running service needs no
+# start/stop pair and cannot be left half-enabled. Outside market hours it costs
+# one sleep and one comparison a minute.
+#
+# Session hours are read from config.toml and compared in IST, which
+# scanner/calendar.py hardcodes -- this works even if the server clock is UTC.
+#
+# Written for an Ubuntu image (user `ubuntu`). On an Oracle Linux image the
+# default user is `opc`: see docs/DEPLOY.md.
+[Unit]
+Description=NSE intraday recorder
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/nse-scanner
+ExecStart=/home/ubuntu/nse-scanner/.venv/bin/python -m scanner.intraday
+
+# A sample that fails is caught and logged by the loop itself; a crash of the
+# whole process is not, so come back rather than lose the rest of the session.
+Restart=always
+RestartSec=30
+
+# It only ever writes inside the project directory.
+PrivateTmp=true
+ProtectSystem=full
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

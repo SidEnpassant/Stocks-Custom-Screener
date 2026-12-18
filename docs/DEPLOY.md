@@ -136,13 +136,29 @@ curl -sI -A "Mozilla/5.0" https://nsearchives.nseindia.com/content/equities/EQUI
 334 tests should pass and the scan should finish in a few minutes. **Do not go on
 until both work** — everything after this is just scheduling.
 
-## 7. Install the two services
+Also check the live API the intraday recorder needs, which is a different host
+and a different mechanism from the bhavcopy files above:
+
+```bash
+cd ~/nse-scanner && .venv/bin/python -c "
+from scanner.live import snapshot, market_status
+print(market_status())
+df = snapshot()
+print(len(df), 'symbols'); print(df.head(3))"
+```
+
+About 750 rows means the Oracle instance can see the live feed.
+
+---
+
+## 7. Install the three services
 
 ```bash
 chmod +x ~/nse-scanner/deploy/run_scan.sh
 sudo cp ~/nse-scanner/deploy/nse-scan.service   /etc/systemd/system/
 sudo cp ~/nse-scanner/deploy/nse-scan.timer     /etc/systemd/system/
 sudo cp ~/nse-scanner/deploy/nse-dashboard.service /etc/systemd/system/
+sudo cp ~/nse-scanner/deploy/nse-intraday.service  /etc/systemd/system/
 sudo systemctl daemon-reload
 ```
 
@@ -163,8 +179,18 @@ Start them:
 ```bash
 sudo systemctl enable --now nse-scan.timer
 sudo systemctl enable --now nse-dashboard.service
+sudo systemctl enable --now nse-intraday.service
 systemctl list-timers nse-scan.timer     # shows the next fire time
 systemctl status nse-dashboard.service   # should be "active (running)"
+systemctl status nse-intraday.service    # also "active (running)", all day
+```
+
+The recorder has **no timer**: its own loop checks the clock and samples only
+between 09:15 and 15:30 IST on weekdays, so it is simply left running. Outside
+those hours it costs one sleep a minute. Confirm it is awake and sampling:
+
+```bash
+journalctl -u nse-intraday.service -f    # during market hours: "N rows stored"
 ```
 
 Test the scan immediately rather than waiting for 19:00:
@@ -173,6 +199,17 @@ Test the scan immediately rather than waiting for 19:00:
 sudo systemctl start nse-scan.service
 journalctl -u nse-scan.service -n 40 --no-pager
 ```
+
+And test the recorder without waiting for the open — this works at any hour,
+because the snapshot endpoint keeps the session's closing values:
+
+```bash
+cd ~/nse-scanner && .venv/bin/python -m scanner.intraday --once
+```
+
+It should print `intraday: N rows stored` with N around 750. **If this 403s or
+times out, stop here** — the recorder is the one part that needs NSE's live API
+rather than its published files, and nothing downstream will work without it.
 
 ## 8. Reach the dashboard from anywhere
 
@@ -214,6 +251,10 @@ instead. It needs a domain on Cloudflare, which is why it is not the default her
 | Run it now | `sudo systemctl start nse-scan.service` |
 | Dashboard misbehaving | `sudo systemctl restart nse-dashboard.service` |
 | Dashboard logs | `journalctl -u nse-dashboard.service -f` |
+| Is the recorder sampling? | `journalctl -u nse-intraday.service -n 20 --no-pager` |
+| Recorder stopped | `sudo systemctl restart nse-intraday.service` |
+| How much intraday is stored | `.venv/bin/python -c "from scanner import intraday; print(intraday.recorded_days())"` |
+| Which timeframes are live | `.venv/bin/python -c "from scanner import intraday as i; [print(i.coverage(t)) for t in i.timeframes()]"` |
 | Forward test state | `.venv/bin/python -c "from scanner import forward; print(forward.scorecard())"` |
 
 Exit code `2` from the scan means NSE had not published yet. It is not a failure;
@@ -228,6 +269,14 @@ insurance — from the laptop, occasionally:
 scp -i C:\path\to\your_key -r ubuntu@<PUBLIC_IP>:~/nse-scanner/data/history ./backup/
 ```
 
+Once the recorder has been running, back up `data/intraday` too. Unlike the
+history, **it cannot be re-downloaded from anywhere** — NSE publishes no intraday
+files, so a lost tick file is a session that no longer exists:
+
+```powershell
+scp -i C:\path\to\your_key -r ubuntu@<PUBLIC_IP>:~/nse-scanner/data/intraday ./backup/
+```
+
 ## Troubleshooting
 
 | Symptom | Cause |
@@ -238,6 +287,8 @@ scp -i C:\path\to\your_key -r ubuntu@<PUBLIC_IP>:~/nse-scanner/data/history ./ba
 | `pip install` compiles for ages | You are on the system Python, not 3.14 from `uv`. |
 | NSE returns 403 | Try again at a different hour before concluding anything; if it persists, that region is blocked. |
 | Dashboard shows stale data | The dashboard caches on `latest.json`'s mtime. If the scan did not run, there is nothing newer. |
+| Intraday page empty during market hours | The recorder is not running. The page only reads what it writes; it says so in red when the market is open and samples have stopped. |
+| Intraday page shows no timeframes | Fewer than 14 bars recorded. 1m needs 14 minutes of a live session; 4h needs seven sessions. |
 
 ---
 
@@ -259,5 +310,20 @@ Measured on 14 December 2026:
 - **No case collisions** among the 3,531 history filenames, so a Windows-to-Linux
   copy loses nothing.
 
-Not verified: this sequence has not been run against a live Oracle instance, and
-Oracle's free Arm capacity in Indian regions was not checked.
+Measured on 18 December 2026, for the intraday recorder (section 21):
+
+- **NSE's live market-watch API also serves datacenter IPs.**
+  `www.nseindia.in/api/NextApi/apiClient/marketWatchApi?functionName=getIndicesData`
+  returned **HTTP 200 and 51 real rows** from a datacenter IP outside India. This
+  is a different host and a different mechanism from the bhavcopy files, so it
+  needed its own check; `api/quote-equity` returns 403 to any scripted client
+  and is not used.
+- **Intraday storage is ~6.7 MB a session** (750 symbols, one sample a minute),
+  so `[intraday].keep_days = 120` caps it near **0.8 GB** — against 200 GB.
+  `deploy/run_scan.sh` prunes nightly.
+
+Not verified: this sequence has not been run against a live Oracle instance,
+Oracle's free Arm capacity in Indian regions was not checked, and the live API
+was reached from a datacenter outside India rather than from Oracle Mumbai
+specifically. Section 6's two checks are there to settle that in your first ten
+minutes, before you automate anything.

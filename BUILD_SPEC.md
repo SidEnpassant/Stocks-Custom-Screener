@@ -70,7 +70,7 @@ Machine: Windows laptop (win32, x64). Plan written: 9 Dec 2026.
 - An on-demand research workflow where Claude writes a report on stocks the owner picks.
 
 **Non-goals (do not build)**
-- Live or intraday data, websockets, polling during market hours.
+- ~~Live or intraday data, websockets, polling during market hours.~~ **Waived 2026-12-18 by the owner** ("I WANT THIS TO BE IMPLEMENTED"); built as section 21. The rest of this list still stands.
 - Yahoo Finance (removed from the plan entirely; v1's yfinance dependency is dropped).
 - Telegram or any push messages.
 - Broker accounts, broker APIs, order placement of any kind.
@@ -1023,7 +1023,131 @@ Section 14 (signal study: successes per 100 per setup) and section 15 (trading s
 
 ---
 
-## 21. Glossary
+## 21. Intraday tracking (added 2026-12-18, waiving the section 1 non-goal)
+
+The owner asked for live intraday tracking of the same rule across 1m, 2m, 3m, 5m, 10m,
+15m, 30m, 1h and 4h, and reaffirmed it after the objections below were put to him. Built.
+What follows is what it does and, as plainly, what it cannot do.
+
+### 21.1 Source (VERIFIED 2026-12-18)
+
+NSE moved its site to **www.nseindia.in** and replaced the per-symbol endpoints with a
+Next.js API. Used here:
+
+| What | Endpoint | Notes |
+|---|---|---|
+| Index constituents, live | `/api/NextApi/apiClient/marketWatchApi?functionName=getIndicesData&symbol=<index>` | ✅ One call returns **every constituent** with `lastPrice`, `open`, `dayHigh`, `dayLow`, `previousClose`, `totalTradedVolume`, `lastUpdateTime` and `marketStatus`. NIFTY 500 → 501 rows in ~1s. Answers after hours with the session's closing values. |
+| Index names | `...?functionName=getIndexList` | ✅ The names the above accepts. |
+| Per-symbol minute series | `/api/chart-databyindex?index=<SYMBOL>EQN` | ⚠️ Still answers, but **cleared outside market hours** and one request per symbol. Not used: does not scale to a scanner. |
+| Single quote | `/api/quote-equity?symbol=<SYMBOL>` | ❌ Returns **403** to any scripted client, full browser headers included. Not used. |
+
+Free, no key, no account, NSE's own publication: breaks none of the "never use" rules
+(no Yahoo Finance, no broker API, no paid API). `[intraday].indices` defaults to
+`NIFTY 500` + `NIFTY MICROCAP250`, which deduplicate to about **750 traded names for two
+requests**. This is why a wide live universe is affordable at all; the old per-symbol
+endpoint would have capped it near 60 symbols a minute.
+
+### 21.2 What the data is, and is not
+
+- **Snapshots, not ticks.** `live.snapshot()` is sampled on a timer
+  (`[intraday].poll_seconds`, default 60) and bars are built from those samples. A high
+  or low that happens between two samples is not in any bar. Lower the interval to
+  narrow the gap; it cannot be closed.
+- **No history, ever, before you start.** NSE publishes no intraday bar files, so there
+  is nothing to backfill. Every bar is one this machine recorded.
+- **One store, nine views.** Samples go to `data/intraday/ticks-YYYY-MM-DD.parquet` and
+  every timeframe is resampled from them on read, anchored to 09:15. Bar volume is the
+  rise in NSE's cumulative day total, which resets overnight.
+
+### 21.3 The arithmetic that governs the feature
+
+A 09:15–15:30 session is 375 minutes. The two halves of the method need very different
+histories, and **every timeframe is shown as soon as the half it supports exists**:
+
+* **Supertrends** need `max(slowest length, 14)` = **14** bars. The slow line is length
+  12 and ATR14 needs 14 candles.
+* **The cloud** needs `span_b + plot_offset` = **77** bars, because Ichimoku looks 52
+  back and 26 forward.
+
+| Timeframe | Bars per session | Supertrends after | Cloud after |
+|---|---|---|---|
+| 1m | 375 | day 1 | day 1 |
+| 2m | 188 | day 1 | day 1 |
+| 3m | 125 | day 1 | day 1 |
+| 5m | 75 | day 1 | 2 |
+| 10m | 38 | day 1 | 3 |
+| 15m | 25 | day 1 | 4 |
+| 30m | 13 | day 1 | 6 |
+| 1h | 7 | 2 | 11 |
+| 4h | 2 | **7** | **~38** |
+
+So a 4h series answers the owner's own question — how many Supertrends are green and how
+far the red one is — after about a week, while its cloud is still a month and a half
+away. `scan_symbol()` returns two tiers accordingly:
+
+* `cloud=True`: the full state map cell, the six checks and a score, exactly as the
+  daily scan computes them;
+* `cloud=False`: the Supertrend row code, green count and red-line gap, with **no cell
+  and no score** — both need the cloud and neither is guessed. These rows sort after the
+  scored ones, by green count then red-line gap.
+
+4h remains a poor fit by construction: anchored to 09:15 it yields one full bar and a
+2h15m stub each day. The page shows this table live (`intraday.coverage()`).
+
+### 21.4 What is NOT claimed
+
+**No intraday number here is backtested.** The three Supertrends and the cloud were
+measured on daily candles over three years; nothing in this project has measured them on
+a 5-minute candle, and there is no intraday history to measure them on. The page states
+this at the top and the module repeats it. Consequently:
+
+- no success rate, no cohort, no forward test and no simulation covers intraday;
+- `scanner/costs.py` is **equity-delivery only** (brokerage zero, flat ₹15.34 DP per
+  sell). Intraday brokerage is not zero and STT differs, so no cost or position figure
+  is shown on the intraday page at all rather than shown wrong;
+- the score's market component is neutral, because no intraday index series is recorded.
+
+### 21.5 Running it
+
+`run_intraday.bat` (or `python -m scanner.intraday`) samples for as long as the session
+is open; `--once` takes a single sample; `--prune` drops tick files past
+`[intraday].keep_days`. The dashboard's **Intraday** page reads what the recorder wrote
+and has a *Sample now* button for a single snapshot. Holidays are not in the clock, so
+the loop spends one request discovering a holiday rather than keeping a second calendar.
+
+---
+
+### 21.6 Hosting
+
+Two routes, because the first needs a credit card and the owner has none.
+
+**A VM** (`docs/DEPLOY.md`, Oracle Cloud Always Free). Three systemd units: the evening
+scan on a timer, the dashboard, and `nse-intraday.service` for the recorder. The
+recorder has no timer -- its own loop checks the clock -- so it is simply left running.
+Verified 2026-12-18: NSE's live market-watch API returns **HTTP 200 and real rows to a
+datacenter IP**, which is a different host and mechanism from the bhavcopy files and so
+needed its own check. Needs a card for identity verification.
+
+**GitHub Actions** (`docs/DEPLOY_FREE.md`), for no card at all. Requires a **public**
+repository, where GitHub-hosted runners are free and unlimited; a private one allows
+~2,000 Linux minutes a month against the ~7,900 the recorder needs. Streamlit Community
+Cloud serves the dashboard.
+
+The data cannot be committed either way: one evening scan rewrites ~3,100 of the 3,546
+per-symbol history files, 132 MB of churn, which git would keep forever (~2.7 GB a
+month). It is published as **release assets** instead -- `core.tar.gz` nightly and
+`intraday.tar.gz` each session -- and `scanner/bootstrap.py` fetches them when the
+dashboard starts with an empty `data/`, which is every restart on Streamlit Community
+Cloud. `data/raw` is never stored: 159 MB the scan can download again.
+
+Two limits shape the Actions route and are documented there rather than hidden: a job
+is killed at **6 hours** against a 6h15m session, so the recorder is two jobs that hand
+over; and scheduled runs **start late** under load, which on a 1-minute chart means
+missing the open. The VM does not have either problem.
+
+---
+
+## 22. Glossary
 
 - **Bhavcopy:** NSE's daily file of every security's open, high, low, close, volume and turnover.
 - **Supertrend:** a trailing line from ATR; green (below price) = uptrend, red (above price) = downtrend.

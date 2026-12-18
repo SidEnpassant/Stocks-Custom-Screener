@@ -1,0 +1,78 @@
+name: Intraday recorder
+
+# NSE trades 09:15-15:30 IST, which is 03:45-10:00 UTC. A GitHub-hosted job is killed
+# at 6 hours and the session is 6h15m, so the day is covered by two jobs that hand over:
+# `morning` starts at the open and runs 200 minutes, `afternoon` follows it. Each stores
+# what it recorded before finishing, so losing the second job costs the afternoon, not
+# the whole day.
+#
+# Mon-Fri only. NSE holidays are not in cron, and are not meant to be: the recorder
+# stores nothing unless the feed itself reports the market Open, so a holiday run
+# simply idles. That matters, because the feed answers on holidays with the previous
+# session's closing values.
+on:
+  schedule:
+    - cron: '40 3 * * 1-5'     # 09:10 IST, a few minutes before the open
+  workflow_dispatch:
+
+concurrency:
+  group: scanner-intraday
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  morning:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+          cache: pip
+      - run: pip install -r requirements.lock.txt
+
+      - name: Fetch the stored ticks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.github/workflows/data.sh pull intraday
+
+      - name: Record
+        run: python -m scanner.intraday --minutes 200
+
+      - name: Store the ticks
+        if: always()                     # a failed sample must not lose the morning
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.github/workflows/data.sh push intraday
+
+  afternoon:
+    needs: morning
+    if: always()                         # the close is worth recording even if morning failed
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+          cache: pip
+      - run: pip install -r requirements.lock.txt
+
+      - name: Fetch the stored ticks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.github/workflows/data.sh pull intraday
+
+      # Runs past 15:30 on purpose: the recorder idles once the feed closes, and the
+      # margin absorbs a late start, which GitHub's scheduler often gives.
+      - name: Record
+        run: python -m scanner.intraday --minutes 200
+
+      - name: Store the ticks
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.github/workflows/data.sh push intraday

@@ -66,7 +66,7 @@ For the routine itself - what to read in what order, and what the measured
 numbers mean before acting on any of it - see
 [docs/USING_THE_DASHBOARD.md](docs/USING_THE_DASHBOARD.md).
 
-### The six pages
+### The seven pages
 
 | Page | What it is for |
 |---|---|
@@ -76,6 +76,7 @@ numbers mean before acting on any of it - see
 | **History** | Top: the **forward test** - what the high-conviction rule picked each evening, frozen, with outcomes filled in as the days pass. Below it: every match ever shown, which carries hindsight for the dates loaded at setup. |
 | **Backtest** | The signal study and the 16-cell parameter sweep. |
 | **Simulation** | The same signals with ₹1,00,000, ten slots, real costs and slippage. |
+| **Intraday** | The same state map on live recorded bars, across 1m to 4h. **Nothing on this page is backtested** - see below. |
 
 ### Reading the Today table
 
@@ -88,6 +89,47 @@ numbers mean before acting on any of it - see
 - **Flip age** — candles since the most recent Supertrend flip. `0` means today.
 - **Streak** — how many consecutive scans this stock has been in this state.
 - **Score** — only sorts the list. It never hides anything.
+
+### Intraday (1m to 4h)
+
+Everything else here runs on NSE's published end-of-day files. The Intraday page does
+not: NSE publishes no intraday bars, so this machine records its own by sampling NSE's
+live market-watch feed every 60 seconds during the session.
+
+**Start the recorder during market hours** (09:15-15:30 IST, Mon-Fri):
+
+```
+run_intraday.bat
+```
+
+Leave it running; it sleeps between samples and does not ask NSE for anything outside
+session hours. `run_intraday.bat --once` takes a single sample to check it works, and
+`run_intraday.bat --prune` deletes tick files past `[intraday].keep_days`.
+
+Two things to know before you trade off it:
+
+- **Every timeframe appears, but in two stages.** The three Supertrends need 14 bars;
+  the cloud needs 77. So on a 375-minute session all nine answer "how many Supertrends
+  are green, and how far is the red one" within a week — 4h takes 7 sessions — while the
+  cloud, and with it the state map cell and the score, arrives later: 15m on day 4, 30m
+  on day 6, 1h on day 11, **4h on about day 38**. Rows without a cloud show the
+  Supertrend half and no score, rather than a guess. No data source can shorten this.
+- **None of it is backtested.** The three Supertrends and the cloud were measured on
+  daily candles. A setup on a 5-minute candle has no success rate behind it, no forward
+  test, and no cost figure - `scanner/costs.py` covers equity delivery only, and
+  intraday brokerage and STT are different. The page says so at the top.
+
+---
+
+### Running it off this laptop
+
+Two routes, both documented:
+
+- [docs/DEPLOY.md](docs/DEPLOY.md) — an Oracle Cloud VM. Needs a card for identity
+  verification; an Indian debit card is often accepted. The better option if you can.
+- [docs/DEPLOY_FREE.md](docs/DEPLOY_FREE.md) — **no card**: GitHub Actions runs the
+  scan and the recorder, GitHub Releases hold the data, Streamlit Community Cloud
+  serves the dashboard. Requires a public repository, and scheduled runs start late.
 
 ---
 
