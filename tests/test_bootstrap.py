@@ -6,6 +6,7 @@ temporary directory, which exercises the same urlretrieve/tarfile path.
 
 from __future__ import annotations
 
+import subprocess
 import tarfile
 from pathlib import Path
 
@@ -122,6 +123,13 @@ def test_the_workflows_and_their_helper_exist():
     raw = (WORKFLOWS / "data.sh").read_bytes()
     assert b"\r\n" not in raw, "data.sh has CRLF; a runner will not execute it"
     assert raw.startswith(b"#!"), "data.sh needs a shebang"
+
+    # The workflows call ./data.sh on a fresh checkout, where no chmod step can run,
+    # so the bit has to be in git. Windows sets core.filemode=false and silently
+    # commits 100644, which fails on the runner with "Permission denied".
+    mode = subprocess.run(["git", "ls-files", "-s", ".github/workflows/data.sh"],
+                          cwd=ROOT, capture_output=True, text=True).stdout.split()
+    assert mode and mode[0] == "100755", f"data.sh is not executable in git: {mode}"
 
 
 def test_the_intraday_workflow_covers_a_session_despite_the_six_hour_cap():
