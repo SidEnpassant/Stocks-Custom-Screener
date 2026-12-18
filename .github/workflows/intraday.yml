@@ -18,6 +18,10 @@ on:
       minutes:
         description: 'Minutes per half. Use 1 to smoke-test recording and storage.'
         default: '200'
+      sample_now:
+        description: 'Take one sample even if the market is shut, to prove storage works.'
+        type: boolean
+        default: false
 
 concurrency:
   group: scanner-intraday
@@ -44,7 +48,14 @@ jobs:
         run: ./.github/workflows/data.sh pull intraday
 
       - name: Record
-        run: python -m scanner.intraday --minutes ${{ inputs.minutes || 200 }}
+        run: |
+          # --once forces a sample out of hours, so a dispatched test has something to
+          # store and the token's write access is actually exercised. The sample is a
+          # closed-market one; bars drop it, and --prune eventually does too.
+          if [ "${{ inputs.sample_now }}" = "true" ]; then
+            python -m scanner.intraday --once
+          fi
+          python -m scanner.intraday --minutes ${{ inputs.minutes || 200 }}
 
       - name: Store the ticks
         if: always()                     # a failed sample must not lose the morning
@@ -73,7 +84,14 @@ jobs:
       # Runs past 15:30 on purpose: the recorder idles once the feed closes, and the
       # margin absorbs a late start, which GitHub's scheduler often gives.
       - name: Record
-        run: python -m scanner.intraday --minutes ${{ inputs.minutes || 200 }}
+        run: |
+          # --once forces a sample out of hours, so a dispatched test has something to
+          # store and the token's write access is actually exercised. The sample is a
+          # closed-market one; bars drop it, and --prune eventually does too.
+          if [ "${{ inputs.sample_now }}" = "true" ]; then
+            python -m scanner.intraday --once
+          fi
+          python -m scanner.intraday --minutes ${{ inputs.minutes || 200 }}
 
       - name: Store the ticks
         if: always()
