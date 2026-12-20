@@ -540,3 +540,40 @@ def test_an_open_market_records(tmp_path, monkeypatch):
     monkeypatch.setattr(intraday.live, "snapshot", live_now)
 
     assert intraday.record() == 1
+
+
+@pytest.mark.parametrize("label,when,over", [
+    ("the chain's early start, hours before the open", (2026, 12, 21, 3, 30), False),
+    ("a minute before the open",                       (2026, 12, 21, 9, 14), False),
+    ("mid-session",                                    (2026, 12, 21, 11, 0), False),
+    ("a minute after the close",                       (2026, 12, 21, 15, 31), True),
+    ("Saturday",                                       (2026, 12, 19, 11, 0), True),
+])
+def test_a_leg_waits_before_the_open_but_leaves_after_the_close(label, when, over):
+    """session_over is not `not in_session`, and the difference is the whole design.
+
+    The cloud chain starts at 03:30 because GitHub's scheduler runs hours late. A leg
+    that treated "not trading" as "go home" would exit at 03:30 and the chain would
+    collapse before the open; one that never exits would idle its full 5.5 hours after
+    the close, for every leg, every day.
+    """
+    assert intraday.session_over(datetime(*when, tzinfo=intraday.IST)) is over, label
+
+
+def test_a_leg_after_the_close_stops_without_sleeping(monkeypatch):
+    """Legs past the close must cost seconds, or the chain is unaffordable."""
+    monkeypatch.setattr(intraday, "session_over", lambda now=None: True)
+    monkeypatch.setattr(intraday, "in_session", lambda now=None: False)
+    slept = []
+    monkeypatch.setattr(intraday.time, "sleep", slept.append)
+
+    intraday.run(minutes=330, poll_seconds=60, stop_after_close=True)
+    assert slept == [], "it idled instead of exiting"
+
+    # and without the flag it keeps waiting, which is what the systemd service wants
+    now = [0.0]
+    monkeypatch.setattr(intraday.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(intraday.time, "sleep",
+                        lambda s: (slept.append(s), now.__setitem__(0, now[0] + s)))
+    intraday.run(minutes=3, poll_seconds=60)
+    assert slept, "without the flag it must keep polling"

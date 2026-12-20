@@ -1,0 +1,46 @@
+name: Record one leg
+
+# One leg of the intraday chain. Called by intraday.yml, never run on its own.
+# Defined once because the chain needs several identical legs and a change made in
+# three places is a change made wrong in one of them.
+on:
+  workflow_call:
+    inputs:
+      minutes:
+        type: string
+        required: true
+      sample_now:
+        type: string
+        default: 'false'
+
+jobs:
+  leg:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350              # the hard cap is 360; leave room to store
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+          cache: pip
+      - run: pip install -r requirements.lock.txt
+
+      - name: Fetch the stored ticks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.github/workflows/data.sh pull intraday
+
+      - name: Record
+        run: |
+          # --once forces a sample even out of hours, so a dispatched test has
+          # something to store and the token's write access is really exercised.
+          if [ "${{ inputs.sample_now }}" = "true" ]; then
+            python -m scanner.intraday --once
+          fi
+          python -m scanner.intraday --minutes ${{ inputs.minutes }} --stop-after-close
+
+      - name: Store the ticks
+        if: always()                  # a failed sample must not lose the leg
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.github/workflows/data.sh push intraday

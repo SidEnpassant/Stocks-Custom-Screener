@@ -6,6 +6,7 @@ temporary directory, which exercises the same urlretrieve/tarfile path.
 
 from __future__ import annotations
 
+import re
 import subprocess
 import tarfile
 from pathlib import Path
@@ -132,18 +133,40 @@ def test_the_workflows_and_their_helper_exist():
     assert mode and mode[0] == "100755", f"data.sh is not executable in git: {mode}"
 
 
-def test_the_intraday_workflow_covers_a_session_despite_the_six_hour_cap():
-    """A job dies at 6 hours and the session is 6h15m, so it takes two that hand over."""
+def test_the_intraday_chain_starts_early_enough_to_survive_a_late_scheduler():
+    """Two caps shape this, and the test exists so neither is quietly broken.
+
+    A job dies at 6 hours against a 6h15m session. And GitHub's scheduler ran this
+    repo's workflows 3h21m to 4h12m late on 18-19 Dec 2026, so a cron set for the open
+    would have missed the morning. The chain therefore starts hours early and hands
+    over until a leg is alive at 09:15.
+    """
     text = (WORKFLOWS / "intraday.yml").read_text(encoding="utf-8")
-    assert "needs: morning" in text, "the afternoon must follow the morning"
-    assert text.count("--minutes") == 2, "both halves must stop on their own"
-    # dispatching with minutes=1 is how the record->store path gets smoke-tested
-    # without sitting through a 200-minute half
-    assert "inputs.minutes || 200" in text, "a scheduled run has no input; it must default"
-    assert "1-5" in text, "weekends are not trading days"
-    # 09:15 IST is 03:45 UTC; the cron must be before the open, in UTC
-    assert "cron: '40 3 * * 1-5'" in text
-    assert text.count("if: always()") >= 2, "a failed half must still store what it got"
+    leg = (WORKFLOWS / "_record.yml").read_text(encoding="utf-8")
+
+    assert "needs: leg1" in text and "needs: leg2" in text, "the legs must hand over"
+    assert text.count("if: always()") >= 2, "a dead leg must not end the chain"
+    assert "--stop-after-close" in leg, "legs past the close must exit, not idle"
+
+    # a leg must fit inside the 6-hour kill, with room left to store what it recorded
+    timeout = int(re.search(r"timeout-minutes:\s*(\d+)", leg).group(1))
+    assert timeout < 360, f"timeout {timeout} would be killed mid-run"
+    per_leg = int(re.search(r"default: '(\d+)'", text).group(1))
+    assert per_leg < timeout, f"a leg records {per_leg}m inside a {timeout}m job"
+
+    # the chain must still reach the close from a start this far before the open
+    cron_h = int(re.search(r"cron: '0 (\d+) \* \* ", text).group(1))
+    starts_ist = (cron_h + 5.5) % 24                       # UTC -> IST
+    legs = text.count("uses: ./.github/workflows/_record.yml")
+    covered_until = starts_ist + legs * per_leg / 60.0
+    assert covered_until >= 15.5, (
+        f"{legs} legs of {per_leg}m from {starts_ist:.1f} IST stop at "
+        f"{covered_until:.1f}, before the 15:30 close")
+    # and it must begin before the open, or the open is missed even when cron is punctual
+    assert starts_ist < 9.25, f"the chain starts at {starts_ist:.1f} IST, after the open"
+    headroom = 9.25 - starts_ist
+    assert headroom >= 4.0, (
+        f"only {headroom:.1f}h of slack against a scheduler measured 4.2h late")
 
 
 def test_the_scan_workflow_tolerates_nse_not_having_published():

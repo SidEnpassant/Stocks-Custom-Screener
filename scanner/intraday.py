@@ -411,8 +411,21 @@ def in_session(now: datetime | None = None) -> bool:
     return start.time() <= now.time() <= end.time()
 
 
+def session_over(now: datetime | None = None) -> bool:
+    """True once today can hold no more trading: past the close, or a weekend.
+
+    Note what this is not: `not in_session()`. Before the open it is False, so a job
+    that starts at 03:30 waits for 09:15 instead of exiting -- which is the whole
+    reason the cloud chain can start hours early.
+    """
+    now = now or datetime.now(IST)
+    if now.weekday() >= 5:
+        return True
+    return now.time() > session_bounds(now.date())[1].time()
+
+
 def run(*, once: bool = False, poll_seconds: int | None = None,
-        minutes: float | None = None) -> None:
+        minutes: float | None = None, stop_after_close: bool = False) -> None:
     """Sample on a timer for as long as the session is open.
 
     Holidays are not in the clock, so the loop also stops asking once NSE says the
@@ -421,8 +434,14 @@ def run(*, once: bool = False, poll_seconds: int | None = None,
 
     `minutes` stops the loop after that long. A systemd service does not need it and
     leaves it unset; a GitHub Actions job does, because a job is killed at six hours
-    and the session is six and a quarter, so the day is covered by two runs that hand
-    over. Being killed mid-write is what this avoids.
+    and the session is six and a quarter, so the day is covered by runs that hand over.
+    Being killed mid-write is what this avoids.
+
+    `stop_after_close` returns as soon as the day is done. It is what makes the cloud
+    chain affordable: GitHub's scheduler has been observed 3-4 hours late, so the chain
+    starts hours before the open and legs hand over until someone is alive at 09:15.
+    Without this, every leg after the close would idle its full `minutes`; with it,
+    they exit in seconds and only the legs that could still see a trade keep running.
     """
     every = int(CFG.intraday.poll_seconds if poll_seconds is None else poll_seconds)
     deadline = None if minutes is None else time.monotonic() + minutes * 60.0
@@ -434,6 +453,9 @@ def run(*, once: bool = False, poll_seconds: int | None = None,
             except Exception as exc:                      # a bad sample must not end the day
                 log.warning("intraday: sample failed: %s", exc)
         if once:
+            return
+        if stop_after_close and session_over():
+            log.info("intraday: the session is over for today; stopping")
             return
         if deadline is not None and time.monotonic() + every > deadline:
             log.info("intraday: ran for the %.0f minutes asked; stopping cleanly",
@@ -450,6 +472,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--minutes", type=float, default=None,
                         help="stop after this many minutes (GitHub Actions caps a "
                              "job at 6 hours; the session is 6h15m)")
+    parser.add_argument("--stop-after-close", action="store_true",
+                        help="exit once the session is over, instead of idling out "
+                             "the remaining minutes")
     parser.add_argument("--prune", action="store_true",
                         help="delete tick files past [intraday].keep_days and exit")
     args = parser.parse_args(argv)
@@ -458,7 +483,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.prune:
         print(f"removed {prune()} old tick files")
         return 0
-    run(once=args.once, poll_seconds=args.poll_seconds, minutes=args.minutes)
+    run(once=args.once, poll_seconds=args.poll_seconds, minutes=args.minutes,
+        stop_after_close=args.stop_after_close)
     return 0
 
 
