@@ -1140,10 +1140,17 @@ month). It is published as **release assets** instead -- `core.tar.gz` nightly a
 dashboard starts with an empty `data/`, which is every restart on Streamlit Community
 Cloud. `data/raw` is never stored: 159 MB the scan can download again.
 
-Two limits shape the Actions route and are documented there rather than hidden: a job
-is killed at **6 hours** against a 6h15m session, so the recorder is two jobs that hand
-over; and scheduled runs **start late** under load, which on a 1-minute chart means
-missing the open. The VM does not have either problem.
+Two limits shape the Actions route and are documented there rather than hidden. A job
+is killed at **6 hours** against a 6h15m session. And scheduled runs start late -- not
+by minutes but by **3h21m to 4h12m**, measured on this repository on 18-19 December
+2026, which would have cost the whole morning.
+
+Neither has a fix inside Actions, so the recorder is a chain of three 5.5-hour legs
+starting at 03:30 IST, nearly six hours early, handing over until one is alive at the
+open. It absorbs 5h45m of lateness with nothing lost. `session_over()` is what makes
+that affordable, and is deliberately not `not in_session()`: false before the open so
+an early leg waits rather than collapsing the chain, true after the close so unneeded
+legs exit in seconds rather than idling 5.5 hours each. The VM needs none of this.
 
 ---
 
