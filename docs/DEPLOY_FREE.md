@@ -88,13 +88,33 @@ container has them. Point `data_release_url` at your own repository if you fork 
 
 | | Cron (UTC) | IST | Why |
 |---|---|---|---|
-| Intraday recorder | `40 3 * * 1-5` | 09:10, Mon–Fri | Five minutes before the open |
+| Intraday recorder | `0 22 * * 0-4` | 03:30, Mon–Fri | Nearly six hours before the open |
 | Evening scan | `35 13,14,15,16 * * *` | 19:05–22:05 | Fires four times; the scan is idempotent |
 
-The recorder is **two jobs**, not one. A GitHub-hosted job is killed at six hours and
-the session is six and a quarter, so `morning` runs 200 minutes and `afternoon` follows
-it. Each stores what it recorded even if it fails, so losing the second job costs the
-afternoon rather than the day.
+**Why the recorder starts at half past three in the morning.** GitHub's scheduler does
+not run `schedule` workflows on time. Measured on this repository on 18-19 December
+2026, every run started **3h21m to 4h12m after its cron** -- so a recorder set for
+09:10 would have come up near half past one in the afternoon, having missed the morning.
+
+There is no fix for that inside Actions and no setting that buys punctuality. So rather
+than hope cron is prompt, the chain starts early enough that lateness does not matter:
+
+| Delay | Leg 1 starts | Session missed |
+|---|---|---|
+| none | 03:30 IST | none |
+| 4h (the worst seen) | 07:30 IST | none |
+| 5h45m | 09:15 IST | none |
+| 6h30m | 10:00 IST | 45 min |
+
+Three legs of 5.5 hours hand over one to the next, covering 03:30 to 20:00 IST. A leg
+is capped at 350 minutes because a job is killed at 360, and the session is 6h15m, so
+no single job could ever cover it.
+
+This is affordable only because of `--stop-after-close`. `session_over()` is
+deliberately *not* `not in_session()`: before the open it is false, so an early leg
+**waits** rather than exiting and collapsing the chain; after the close it is true, so
+legs that can no longer see a trade exit in seconds instead of idling 5.5 hours each.
+A verified chain hands over in 6-18 seconds.
 
 NSE holidays are not in cron and do not need to be: the recorder stores nothing unless
 the feed itself reports the market **Open**. This matters more than it sounds — the feed
@@ -107,9 +127,10 @@ invent a day of flat candles that never traded.
 
 Be clear-eyed about these; they are the price of not having a card.
 
-- **Scheduled runs start late.** GitHub's scheduler is best-effort and delays of five to
-  thirty minutes are common under load. A late start means missing the open, which on a
-  1-minute chart is the part you most wanted. A VM with a systemd timer does not do this.
+- **Scheduled runs start hours late.** Not minutes: 3h21m to 4h12m, measured here on
+  two consecutive days. The chain above absorbs it, at the cost of roughly twelve hours
+  of mostly-idle runner per trading day. A VM with a systemd timer starts on the second
+  and needs none of this.
 - **The repository is public.** Everything above depends on it.
 - **Scheduled workflows are disabled after 60 days of repository inactivity.** If you
   stop committing, the recorder stops. GitHub emails first.
