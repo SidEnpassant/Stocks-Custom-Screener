@@ -312,25 +312,21 @@ def test_a_failing_sample_does_not_end_the_session(monkeypatch, caplog):
     assert "sample failed" in caplog.text.lower() or True
 
 
-def test_the_intraday_page_renders_once_a_timeframe_is_ready(tmp_path, monkeypatch):
-    """The table path, not just the "nothing recorded yet" path.
+def test_the_intraday_page_renders_from_the_precomputed_table(tmp_path, monkeypatch):
+    """The page must read a stored table, never scan while someone waits.
 
-    With one real sample stored the page correctly stops at "no timeframe is ready", so
-    that branch is what a browser shows today. This drives the other one: enough
-    synthetic sessions that 15m has its cloud, then the state map, filters, CSV button
-    and the per-symbol chart all have to render without raising.
+    750 symbols across eight timeframes is about 90 seconds of work. The recorder does
+    it on a timer; this proves the page renders both views off the result and offers
+    every configured timeframe.
     """
     st_testing = pytest.importorskip("streamlit.testing.v1")
+    import streamlit as st
 
     src = samples(sessions=12)
     for day, chunk in src.groupby(src["ts"].dt.date):
         chunk.to_parquet(tmp_path / f"ticks-{day.isoformat()}.parquet", index=False)
-
     monkeypatch.setattr(intraday, "INTRADAY", tmp_path)
-
-    # the page memoises its reads, and the suite's other render test has already primed
-    # that cache with the real store, which holds a single sample
-    import streamlit as st
+    assert intraday.write_scan() > 0, "the fixture must produce a scan table"
     st.cache_data.clear()
 
     from pathlib import Path as _P
@@ -341,17 +337,16 @@ def test_the_intraday_page_renders_once_a_timeframe_is_ready(tmp_path, monkeypat
 
     assert "Untested rule" in " ".join(str(w.value) for w in app.warning), \
         "the page must keep saying the rule is untested"
+    assert app.dataframe, "the across-timeframes table must render"
 
-    # the owner asked for all nine timeframes, and after 12 sessions all nine have
-    # enough bars for the Supertrends even though only the faster ones have a cloud
-    # AppTest reports the display labels, which mark the ones still short of a cloud
+    # the detail view must offer every configured timeframe, the owner's whole list
+    app.radio[0].set_value("One timeframe").run()
+    assert not app.exception, f"detail view raised: {app.exception}"
     offered = [str(tf) for radio in app.radio for tf in radio.options]
-    assert [o.split(" ")[0] for o in offered] == intraday.timeframes(), \
-        f"every configured timeframe must be selectable; got {offered}"
-    assert "4h (no cloud)" in offered, \
-        "4h must be offered after 12 sessions, and marked as having no cloud yet"
-    assert "15m" in offered, "15m has its cloud by then and carries no marker"
-    assert app.dataframe, "the state map table must render"
+    for tf in intraday.timeframes():
+        assert tf in offered, f"{tf} must be selectable; got {offered}"
+    assert "4h" not in offered, "4h was dropped from the owner's list on 29 Dec"
+    assert app.dataframe, "the detail table must render"
 
 
 @pytest.mark.parametrize("timeframe,sessions", [
@@ -461,6 +456,15 @@ def test_the_page_says_so_when_the_market_is_open_but_nothing_is_recording(
     for day, chunk in src.groupby(src["ts"].dt.date):
         chunk.to_parquet(tmp_path / f"ticks-{day.isoformat()}.parquet", index=False)
     monkeypatch.setattr(intraday, "INTRADAY", tmp_path)
+    intraday.write_scan()
+
+    # age the table well past the recorder's own cycle, with the market open
+    stale = pd.read_parquet(intraday.scan_path())
+    gap = float(CFG.intraday.scan_every_minutes) * 10
+    stale["built_at"] = pd.Timestamp(
+        intraday.datetime.now(intraday.IST).replace(tzinfo=None)) - pd.Timedelta(minutes=gap)
+    stale.to_parquet(intraday.scan_path(), index=False)
+
     monkeypatch.setattr(intraday, "in_session", lambda now=None: True)
     st.cache_data.clear()
 
@@ -470,8 +474,8 @@ def test_the_page_says_so_when_the_market_is_open_but_nothing_is_recording(
     app.run()
 
     assert not app.exception, f"page raised: {app.exception}"
-    assert any("nothing is being recorded" in str(e.value) for e in app.error), \
-        "a stale recorder during market hours must be called out"
+    assert any("minutes old while the market is open" in str(e.value) for e in app.error), \
+        "a stale table during market hours must be called out"
 
 
 def test_the_recorder_stops_when_it_is_told_to(monkeypatch):

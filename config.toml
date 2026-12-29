@@ -137,13 +137,32 @@ data_release_url = "https://github.com/SidEnpassant/Stocks-Custom-Screener/relea
 indices = ["NIFTY 500", "NIFTY MICROCAP250"]
 # How often the recorder samples. 60s is one sample per 1m bar -- the smallest bar the
 # page offers. Lower it for finer bars; NSE is polled once per index per sample.
-poll_seconds = 60
+# 15s, not 60s: a 1-minute bar built from one sample has open=high=low=close and is
+# not a candle at all. Measured 29 Dec on 60s polling: 100% of 1m bars had no range,
+# so ATR, Supertrend and the cloud were all reading a flat line. Four samples a minute
+# is the least that makes 1m mean anything, and it is still an approximation -- a true
+# 1m candle needs tick data, which no free NSE feed gives.
+poll_seconds = 15
 session_start = "09:15"
 session_end = "15:30"
-timeframes = ["1m", "2m", "3m", "5m", "10m", "15m", "30m", "1h", "4h"]
+# 4h is gone: a 6h15m session yields 2 bars a day, so the cloud's 77 needed 39
+# sessions and the owner dropped it from the list on 29 Dec.
+timeframes = ["1m", "2m", "3m", "5m", "10m", "15m", "30m", "1h"]
 # Days of recorded ticks to keep. The higher timeframes need weeks of history before
 # their cloud exists at all, so this is the ceiling on how far 1h and 4h can ever see.
-keep_days = 120
+keep_days = 45
+# Days of ticks a cloud leg pulls before recording. The deepest timeframe decides it:
+# 1h yields ~7 bars a session, so the cloud's 77 needs 11 sessions. Pulling the whole
+# 45 would move hundreds of MB three times a day for nothing.
+cloud_pull_days = 15
+# How often the recorder re-scans every timeframe and writes the table the page reads.
+# The page cannot scan 750 symbols x 8 timeframes while someone waits.
+scan_every_minutes = 5
+# RSI, Wilder's. 14/70/30 are the defaults every terminal ships with; the owner asked
+# for RSI on 29 Dec without naming a length, so the convention stands until he says.
+rsi_length = 14
+rsi_overbought = 70
+rsi_oversold = 30
 
 [forward_test]
 weeks = 8

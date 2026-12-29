@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import logging
 import math
+import threading
 import time
 from datetime import date, datetime, timedelta
 
@@ -41,6 +42,9 @@ from scanner.config import CFG, INTRADAY, ensure_dirs
 log = logging.getLogger(__name__)
 
 #: pandas offset alias for each timeframe the config may name
+#: the timeframe bars are actually built from; everything longer is rolled up from it
+BASE_TIMEFRAME = "1m"
+
 RULES = {"1m": "1min", "2m": "2min", "3m": "3min", "5m": "5min", "10m": "10min",
          "15m": "15min", "30m": "30min", "1h": "60min", "4h": "240min"}
 
@@ -120,8 +124,51 @@ def record(indices: list[str] | None = None, *, day: date | None = None,
         snap = pd.concat([pd.read_parquet(path), snap], ignore_index=True)
     snap = (snap.drop_duplicates(subset=["symbol", "ts"], keep="last")
                 .sort_values(["symbol", "ts"]).reset_index(drop=True))
-    snap.to_parquet(path, index=False)
+    _write_atomic(snap, path)
     return len(snap)
+
+
+def _write_atomic(frame: pd.DataFrame, path: Path) -> None:
+    """Write, then rename over the target.
+
+    The scan now reads these files from another thread while the recorder writes
+    them. A plain to_parquet is not atomic, so a reader can catch a half-written
+    file; a rename on the same filesystem cannot be caught half done.
+    """
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    frame.to_parquet(tmp, index=False)
+    tmp.replace(path)
+
+
+def scan_path(day: date | None = None) -> Path:
+    """Where the precomputed scan table for a day lives."""
+    return INTRADAY / f"scan-{(day or datetime.now(IST).date()).isoformat()}.parquet"
+
+
+def write_scan(day: date | None = None) -> int:
+    """Scan every timeframe and store the table the page reads. Returns rows.
+
+    The page cannot do this itself: 750 symbols across 8 timeframes is a minute and
+    a half of work, and nobody waits that long for a table. So the recorder does it
+    on a timer and the page just reads the answer.
+    """
+    table = scan_all()
+    if table.empty:
+        return 0
+    table = table.copy()
+    table["built_at"] = pd.Timestamp(datetime.now(IST).replace(tzinfo=None))
+    _write_atomic(table, scan_path(day))
+    return len(table)
+
+
+def latest_scan() -> tuple[pd.DataFrame, pd.Timestamp | None]:
+    """The most recent stored scan table, and when it was built."""
+    found = sorted(INTRADAY.glob("scan-*.parquet"))
+    if not found:
+        return pd.DataFrame(columns=SCAN_COLUMNS), None
+    table = pd.read_parquet(found[-1])
+    built = table["built_at"].iloc[0] if "built_at" in table and len(table) else None
+    return table, built
 
 
 def recorded_days() -> list[date]:
@@ -206,18 +253,62 @@ def bars(symbol: str, timeframe: str, *, days: int | None = None,
     if df.empty:
         return pd.DataFrame(columns=["ts", "open", "high", "low", "close", "volume"])
 
+    # Every timeframe above the base rolls up from it instead of resampling the ticks
+    # again. Eight timeframes x 750 symbols is 6,000 resamples of the raw rows a round,
+    # and the recorder has to finish one inside its sampling interval. Rolling up is
+    # exact -- first open, last close, extreme of the extremes, sum of the volumes --
+    # and the extremes are recovered at 1m, so a rolled-up bar is if anything finer.
+    if timeframe != BASE_TIMEFRAME:
+        base = bars(symbol, BASE_TIMEFRAME, days=days, source=source)
+        return roll_up(base, timeframe)
+
     df = df.sort_values("ts").set_index("ts")
     origin = pd.Timestamp(f"{df.index[0].date().isoformat()} {CFG.intraday.session_start}")
-    grouped = df["price"].resample(RULES[timeframe], origin=origin)
+    res = df.resample(RULES[timeframe], origin=origin)
     out = pd.DataFrame({
-        "open": grouped.first(), "high": grouped.max(),
-        "low": grouped.min(), "close": grouped.last(),
+        "open": res["price"].first(), "high": res["price"].max(),
+        "low": res["price"].min(), "close": res["price"].last(),
     })
+
+    # Sampled prices alone give a bar only the extremes a poll happened to catch, and
+    # between polls the price moves unseen -- on 29 Dec one stock's sampled range was
+    # 28.04-28.33 against a true 27.90-28.38. But the feed also carries the day's
+    # running high and low, which only ever ratchet outward, so when one of them moves
+    # inside a bar that bar really traded there and the exact figure is known. This
+    # recovers the true extreme for every bar that made a new one for the day, which
+    # is precisely the breakout bar a setup turns on.
+    day_hi = res["high"].max()
+    day_lo = res["low"].min()
+    prev_hi = day_hi.groupby(day_hi.index.date).shift(1)
+    prev_lo = day_lo.groupby(day_lo.index.date).shift(1)
+    # the day's first bar has no predecessor, and whatever extreme stands by its end
+    # was necessarily made inside it
+    made_hi = prev_hi.isna() | (day_hi > prev_hi)
+    made_lo = prev_lo.isna() | (day_lo < prev_lo)
+    out["high"] = np.where(made_hi, np.fmax(out["high"], day_hi), out["high"])
+    out["low"] = np.where(made_lo, np.fmin(out["low"], day_lo), out["low"])
+
     # cumulative within a day, so the rise inside the bar is this bar's volume
-    cum = df["volume"].resample(RULES[timeframe], origin=origin).last()
+    cum = res["volume"].last()
     by_day = cum.groupby(cum.index.date)
     out["volume"] = by_day.diff().fillna(cum).clip(lower=0)
 
+    return out.dropna(subset=["close"]).reset_index(names="ts")
+
+
+def roll_up(base: pd.DataFrame, timeframe: str) -> pd.DataFrame:
+    """Aggregate base-timeframe bars into a longer one, anchored to the session."""
+    if base.empty:
+        return base
+    frame = base.set_index("ts")
+    origin = pd.Timestamp(f"{frame.index[0].date().isoformat()} "
+                          f"{CFG.intraday.session_start}")
+    res = frame.resample(RULES[timeframe], origin=origin)
+    out = pd.DataFrame({
+        "open": res["open"].first(), "high": res["high"].max(),
+        "low": res["low"].min(), "close": res["close"].last(),
+        "volume": res["volume"].sum(min_count=1),
+    })
     return out.dropna(subset=["close"]).reset_index(names="ts")
 
 
@@ -277,8 +368,19 @@ def coverage(timeframe: str, *, source: pd.DataFrame | None = None) -> dict:
 #: "two green and the third about to turn" and arrives six times sooner.
 SCAN_COLUMNS = ["symbol", "timeframe", "cloud", "close", "setup", "group",
                 "state_code", "row_code", "green_count", "checks_passed", "checks_na",
-                "score", "red_line_gap_pct", "dist_top_pct", "atr_pct", "vol_surge",
-                "bars"]
+                "score", "rsi", "rsi_state", "red_line_gap_pct", "dist_top_pct",
+                "atr_pct", "vol_surge", "day_change_pct", "bars"]
+
+
+def _rsi_state(value: float) -> str:
+    """Plain words for the RSI band, so the table can be read without a key."""
+    if not np.isfinite(value):
+        return ""
+    if value >= float(CFG.intraday.rsi_overbought):
+        return "overbought"
+    if value <= float(CFG.intraday.rsi_oversold):
+        return "oversold"
+    return "neutral"
 
 
 def scan_symbol(symbol: str, timeframe: str, *,
@@ -301,9 +403,28 @@ def scan_symbol(symbol: str, timeframe: str, *,
     mean on the daily page. What only end-of-day data can answer -- corporate actions,
     price bands, circuit counts, turnover -- is absent, not guessed.
     """
-    frame = bars(symbol, timeframe, source=source)
+    # Resolve this symbol's rows once. scan() hands in a frame already narrowed to the
+    # symbol, which is the difference between a scan that takes seconds and one that
+    # re-filters 1.6M rows 750 times over.
+    sub = ticks(symbol) if source is None else source[source["symbol"] == symbol]
+    frame = bars(symbol, timeframe, source=sub)
+    return row_from_bars(symbol, timeframe, frame, sub)
+
+
+def row_from_bars(symbol: str, timeframe: str, frame: pd.DataFrame,
+                  sub: pd.DataFrame) -> dict | None:
+    """The scan row for bars already built. Split out so one pass can do them all."""
     if len(frame) < min_bars_supertrend():
         return None
+
+    # what the stock has done today, the first thing anyone asks of an intraday row
+    # and not derivable from the bars alone
+    day_change = float("nan")
+    if len(sub):
+        last = sub.sort_values("ts").iloc[-1]
+        prev = float(last.get("prev_close") or 0)
+        if prev > 0:
+            day_change = float((last["price"] - prev) / prev * 100.0)
 
     high = frame["high"].to_numpy(dtype="float64")
     low = frame["low"].to_numpy(dtype="float64")
@@ -312,6 +433,7 @@ def scan_symbol(symbol: str, timeframe: str, *,
     i = len(close) - 1
 
     trio = I.supertrend_trio(high, low, close)
+    rsi_now = float(I.rsi(close, int(CFG.intraday.rsi_length))[i])
     atr14 = I.atr(high, low, close, 14)
     atr_pct = float(atr14[i] / close[i] * 100.0) if close[i] > 0 else float("nan")
 
@@ -327,9 +449,10 @@ def scan_symbol(symbol: str, timeframe: str, *,
         "setup": "", "group": "Supertrends only", "state_code": "",
         "row_code": row_code, "green_count": detail["green_count"],
         "checks_passed": pd.NA, "checks_na": pd.NA, "score": float("nan"),
+        "rsi": rsi_now, "rsi_state": _rsi_state(rsi_now),
         "red_line_gap_pct": detail["red_line_gap_pct"],
         "dist_top_pct": float("nan"), "atr_pct": atr_pct, "vol_surge": vol_surge,
-        "bars": len(frame),
+        "day_change_pct": day_change, "bars": len(frame),
     }
 
     if len(frame) < min_bars():
@@ -379,6 +502,45 @@ def scan_symbol(symbol: str, timeframe: str, *,
     return row
 
 
+def scan_all(timeframes_wanted: list[str] | None = None, *,
+             symbols: list[str] | None = None,
+             source: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Every symbol on every timeframe, in one pass. The table the page reads.
+
+    One pass because the base bars are the expensive part: resampling a symbol's ticks
+    once and rolling that up eight times is a fraction of the work of resampling the
+    ticks eight times. The recorder has to finish this between two samples.
+    """
+    wanted = timeframes_wanted or timeframes()
+    df = ticks() if source is None else source
+    if df.empty:
+        return pd.DataFrame(columns=SCAN_COLUMNS)
+
+    rows: list[dict] = []
+    for name, part in df.groupby("symbol", sort=False):
+        if symbols is not None and name not in symbols:
+            continue
+        base = bars(name, BASE_TIMEFRAME, source=part)
+        if base.empty:
+            continue
+        for tf in wanted:
+            frame = base if tf == BASE_TIMEFRAME else roll_up(base, tf)
+            row = row_from_bars(name, tf, frame, part)
+            if row:
+                rows.append(row)
+    if not rows:
+        return pd.DataFrame(columns=SCAN_COLUMNS)
+    return _ranked(pd.DataFrame(rows))
+
+
+def _ranked(table: pd.DataFrame) -> pd.DataFrame:
+    """Rows with a cloud lead, best score first; the rest on the Supertrend half."""
+    table = table.sort_values(
+        ["cloud", "score", "green_count", "red_line_gap_pct"],
+        ascending=[False, False, False, True], na_position="last")
+    return table.reset_index(drop=True)[SCAN_COLUMNS]
+
+
 def scan(timeframe: str, *, symbols: list[str] | None = None,
          source: pd.DataFrame | None = None) -> pd.DataFrame:
     """Every recorded symbol's state on one timeframe, best score first."""
@@ -386,7 +548,10 @@ def scan(timeframe: str, *, symbols: list[str] | None = None,
     if df.empty:
         return pd.DataFrame(columns=SCAN_COLUMNS)
     names = symbols if symbols is not None else sorted(df["symbol"].unique())
-    rows = [r for r in (scan_symbol(s, timeframe, source=df) for s in names) if r]
+    # group once rather than filter per symbol: the same work, done 750 times fewer
+    by_symbol = {name: part for name, part in df.groupby("symbol", sort=False)}
+    rows = [r for r in (scan_symbol(s, timeframe, source=by_symbol[s])
+                        for s in names if s in by_symbol) if r]
     if not rows:
         return pd.DataFrame(columns=SCAN_COLUMNS)
 
@@ -409,6 +574,15 @@ def in_session(now: datetime | None = None) -> bool:
         return False
     start, end = session_bounds(now.date())
     return start.time() <= now.time() <= end.time()
+
+
+def _scan_quietly() -> None:
+    """write_scan for the background thread: a failed scan must not end the day."""
+    try:
+        rows = write_scan()
+        log.info("intraday: scan table rebuilt, %d rows", rows)
+    except Exception as exc:
+        log.warning("intraday: scan failed: %s", exc)
 
 
 def session_over(now: datetime | None = None) -> bool:
@@ -445,6 +619,9 @@ def run(*, once: bool = False, poll_seconds: int | None = None,
     """
     every = int(CFG.intraday.poll_seconds if poll_seconds is None else poll_seconds)
     deadline = None if minutes is None else time.monotonic() + minutes * 60.0
+    scan_gap = float(CFG.intraday.scan_every_minutes) * 60.0
+    worker: threading.Thread | None = None
+    last_scan = 0.0
     while True:
         if once or in_session():
             try:
@@ -454,6 +631,15 @@ def run(*, once: bool = False, poll_seconds: int | None = None,
                 log.warning("intraday: sample failed: %s", exc)
         if once:
             return
+
+        # Re-scan on a timer, on a thread, and never two at once: a scan takes longer
+        # than the gap between samples, so doing it inline would drop samples -- and
+        # the samples are the thing that cannot be recovered later.
+        if scan_gap > 0 and in_session() and (worker is None or not worker.is_alive()):
+            if time.monotonic() - last_scan >= scan_gap:
+                last_scan = time.monotonic()
+                worker = threading.Thread(target=_scan_quietly, daemon=True)
+                worker.start()
         if stop_after_close and session_over():
             log.info("intraday: the session is over for today; stopping")
             return

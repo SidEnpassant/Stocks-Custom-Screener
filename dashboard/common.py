@@ -404,6 +404,11 @@ def show_table(table: pd.DataFrame, *, filename: str) -> None:
             "cloud": st.column_config.CheckboxColumn("Cloud", disabled=True),
             "row_code": st.column_config.TextColumn("ST row", width="small"),
             "green_count": st.column_config.NumberColumn("Green", format="%d"),
+            "rsi": st.column_config.NumberColumn("RSI", format="%.1f"),
+            "rsi_state": st.column_config.TextColumn("RSI band", width="small"),
+            "day_change_pct": st.column_config.NumberColumn("Day %", format="%.2f"),
+            "aligned": st.column_config.NumberColumn("Aligned TFs", format="%d"),
+            "best_tf": st.column_config.TextColumn("Best TF", width="small"),
         },
     )
     st.download_button("Download this table as CSV",

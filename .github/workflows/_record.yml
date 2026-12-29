@@ -31,13 +31,27 @@ jobs:
         run: ./.github/workflows/data.sh pull intraday
 
       - name: Record
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           # --once forces a sample even out of hours, so a dispatched test has
           # something to store and the token's write access is really exercised.
           if [ "${{ inputs.sample_now }}" = "true" ]; then
             python -m scanner.intraday --once
           fi
+
+          # Publish today's ticks and scan table while the leg runs. Without this the
+          # dashboard would only see data when the leg ends, which is up to five and a
+          # half hours -- useless for anything called live. Failures are ignored: a
+          # missed publish costs freshness, a crashed recorder costs the session.
+          ( while sleep 300; do ./.github/workflows/data.sh push live || true; done ) &
+          publisher=$!
+          trap 'kill $publisher 2>/dev/null || true' EXIT
+
           python -m scanner.intraday --minutes ${{ inputs.minutes }} --stop-after-close
+
+          kill $publisher 2>/dev/null || true
+          ./.github/workflows/data.sh push live || true
 
       - name: Store the ticks
         if: always()                  # a failed sample must not lose the leg

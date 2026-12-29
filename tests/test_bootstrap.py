@@ -184,3 +184,44 @@ def test_the_data_helper_never_stores_the_re_downloadable_raw_files():
     core = text.split("core)")[1].split(";;")[0]
     assert "history" in core and "results" in core
     assert "raw" not in core, "raw must never be stored"
+
+
+def test_the_live_asset_is_refetched_not_just_fetched_once(monkeypatch, tmp_path):
+    """fetch() runs once per container; a session needs the newer file each time.
+
+    Without this the cloud dashboard would show whatever was published at the moment
+    its container happened to boot, for the rest of the trading day.
+    """
+    served = tmp_path / "served"
+    served.mkdir()
+    target = tmp_path / "root"
+    target.mkdir()
+    monkeypatch.setattr(bootstrap, "ROOT", target)
+    monkeypatch.setattr(bootstrap, "ensure_dirs", lambda: None)
+    monkeypatch.setattr(bootstrap, "_base_url", lambda: served.as_uri())
+
+    # nothing published today is normal before the first scan, and not an error
+    assert bootstrap.fetch_live() is False
+
+    _tarball(served, "live.tar.gz", {"data/intraday/scan-2026-12-29.parquet": "first"})
+    assert bootstrap.fetch_live() is True
+    out = target / "data" / "intraday" / "scan-2026-12-29.parquet"
+    assert out.read_text() == "first"
+
+    # the recorder republishes every few minutes; a second call must take the newer one
+    (served / "live.tar.gz").unlink()
+    _tarball(served, "live.tar.gz", {"data/intraday/scan-2026-12-29.parquet": "second"})
+    assert bootstrap.fetch_live() is True
+    assert out.read_text() == "second", "the page would be stuck on the boot-time copy"
+
+
+def test_the_live_set_carries_only_today(monkeypatch):
+    """The point of a separate live asset is that it is small enough to send often."""
+    text = (WORKFLOWS / "data.sh").read_text(encoding="utf-8")
+    live = text.split('if [ "$what" = "live" ]')[1].split("else")[0]
+    assert "ticks-$today" in live and "scan-$today" in live
+    assert "history" not in live, "the live asset must not drag the archive with it"
+
+    leg = (WORKFLOWS / "_record.yml").read_text(encoding="utf-8")
+    assert "push live" in leg, "nothing would publish during the leg"
+    assert "sleep 300" in leg, "it must publish while recording, not only at the end"

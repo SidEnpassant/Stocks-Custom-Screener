@@ -23,8 +23,12 @@ from scanner.config import CFG, DATA, RESULTS, ROOT, ensure_dirs
 
 log = logging.getLogger(__name__)
 
-#: the assets data.sh publishes, in the order they are unpacked
-ASSETS = ("core.tar.gz", "intraday.tar.gz")
+#: the assets data.sh publishes, in the order they are unpacked.
+#: live last, so today's ticks and scan table land on top of the archive.
+ASSETS = ("core.tar.gz", "intraday.tar.gz", "live.tar.gz")
+
+#: the one that changes during a session, and so the only one worth re-fetching
+LIVE_ASSET = "live.tar.gz"
 
 
 def _base_url() -> str:
@@ -76,6 +80,39 @@ def fetch(force: bool = False) -> list[str]:
         finally:
             path.unlink(missing_ok=True)
     return got
+
+
+def fetch_live() -> bool:
+    """Re-fetch only today's ticks and scan table. True if something arrived.
+
+    `fetch` runs once, when a container starts with nothing. That is no use during a
+    session: the recorder republishes this asset every few minutes, and without
+    pulling it again the dashboard would show whatever happened to be published when
+    its container booted, for the rest of the day.
+    """
+    base = _base_url()
+    if not base:
+        return False
+    ensure_dirs()
+    url = f"{base}/{LIVE_ASSET}"
+    path = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".tar.gz", delete=False) as tmp:
+            path = Path(tmp.name)
+        urllib.request.urlretrieve(url, path)          # noqa: S310 - https, from config
+        with tarfile.open(path) as tar:
+            tar.extractall(ROOT, filter="data")
+        return True
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:                            # 404 = nothing published today
+            log.warning("bootstrap: %s failed: %s", LIVE_ASSET, exc)
+        return False
+    except Exception as exc:
+        log.warning("bootstrap: %s failed: %s", LIVE_ASSET, exc)
+        return False
+    finally:
+        if path is not None:
+            path.unlink(missing_ok=True)
 
 
 def main(argv: list[str] | None = None) -> int:

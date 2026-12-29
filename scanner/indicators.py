@@ -85,6 +85,37 @@ class Supertrend:
         return len(self.line)
 
 
+def rsi(close, n: int = 14) -> np.ndarray:
+    """Wilder's RSI. NaN until there are `n` changes to average.
+
+    Wilder's own smoothing, not a simple mean, so it matches what TradingView and
+    every broker terminal draw -- `rma` is already here for ATR and does exactly that.
+    A flat series has no losses to divide by; that is RSI 100 by convention, not a
+    division error, and it happens on an intraday series far more often than a daily
+    one because a quiet minute really can trade at one price.
+    """
+    close = _f64(close)
+    out = np.full(len(close), np.nan)
+    if len(close) < 2:
+        return out
+
+    # on the differences, then shifted back one: there are L-1 changes for L closes,
+    # and rma seeds on its own first n values, so feeding it a leading NaN would
+    # poison every value after it
+    change = np.diff(close)
+    avg_gain = np.concatenate(([np.nan], rma(np.maximum(change, 0.0), n)))
+    avg_loss = np.concatenate(([np.nan], rma(np.maximum(-change, 0.0), n)))
+    both = np.isfinite(avg_gain) & np.isfinite(avg_loss)
+    rising = both & (avg_loss == 0)
+    falling = both & (avg_gain == 0) & (avg_loss > 0)
+    normal = both & (avg_loss > 0) & (avg_gain > 0)
+    out[rising] = 100.0
+    out[falling] = 0.0
+    rs = avg_gain[normal] / avg_loss[normal]
+    out[normal] = 100.0 - 100.0 / (1.0 + rs)
+    return out
+
+
 def supertrend(high, low, close, length: int, factor: float) -> Supertrend:
     """TradingView built-in `ta.supertrend(factor, atrPeriod)` (spec 7.2)."""
     high, low, close = _f64(high), _f64(low), _f64(close)
