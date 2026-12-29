@@ -1117,6 +1117,58 @@ the loop spends one request discovering a holiday rather than keeping a second c
 
 ---
 
+### 21.5a What the candles actually are (rewritten 29 Dec 2026)
+
+The owner called the feature useless on 29 Dec and was right. The cause was the poll
+rate: at 60s a 1-minute bar held exactly one sample, so open = high = low = close.
+Measured over six recorded sessions: **100% of 1m bars had no range at all**, 37% of
+2m, 14% of 3m. ATR, the three Supertrends and the cloud were all reading a flat line,
+so every number on the fast timeframes was meaningless.
+
+Three changes, and one honest limit:
+
+* **Poll every 15s**, so a 1m bar holds about four samples. Four is the least that
+  makes 1m mean anything and it is still an approximation. A true 1m candle needs tick
+  data and no free NSE feed gives it; the page says so rather than implying otherwise.
+* **Recover the true extremes.** The feed carries the day's running high and low, which
+  only ratchet outward. When one moves inside a bar, that bar really traded there and
+  the figure is exact, so the bar takes it. On 29 Dec one stock's sampled range was
+  28.04-28.33 against a true 27.90-28.38. This recovers the extreme for exactly the
+  bars that made a new one -- the breakout bar a setup turns on.
+* **Drop 4h.** Two bars a session meant 39 sessions to a cloud, and the owner's list on
+  29 Dec was 1m to 1h.
+
+**RSI** was asked for the same day: Wilder's, length 14, reusing the `rma` that ATR
+already uses, checked against Wilder's own published worked example (70.46). Bands come
+from config, not the code.
+
+### 21.5b The precomputed table
+
+750 symbols across eight timeframes is about 90 seconds of work, so the page cannot do
+it while someone waits. The recorder rebuilds the table every
+`[intraday].scan_every_minutes` on a background thread -- a thread because a scan
+outlasts the gap between samples, and a dropped sample cannot be recovered later while
+a late scan costs nothing. Tick files are written to a temp name and renamed, since the
+scan now reads them while the recorder writes them.
+
+One pass builds each symbol's 1m bars once and rolls the rest up. Rolling up is exact
+(first open, last close, extreme of the extremes, sum of the volumes) and, because the
+extremes are recovered at 1m, a rolled-up bar is if anything finer than one resampled
+straight from ticks. It took a full round from 180s to 90s.
+
+The page offers two views: one timeframe in full detail, and one row a stock across all
+eight, counting the timeframes where all three Supertrends are green. Agreement across
+timeframes is the reason for recording them all, and it is the view for deciding before
+the next session.
+
+**Liveness.** Until 29 Dec the dashboard only saw data when a recorder leg ended -- up
+to five and a half hours stale, which is not live by any definition. Today's ticks and
+today's scan table are now a separate `live.tar.gz`, around 1.6 MB, published every
+five minutes during the session, and the dashboard re-fetches it instead of keeping
+whatever its container booted on. Freshness is therefore about five to seven minutes,
+and that is the floor on free Actions: anything better needs the recorder and the
+dashboard on the same machine.
+
 ### 21.6 Hosting
 
 Two routes, because the first needs a credit card and the owner has none.
